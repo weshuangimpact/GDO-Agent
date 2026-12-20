@@ -1,0 +1,82 @@
+{
+  "_demo": {
+    "title": "展示 2：抓取點偏離 → 抓取失敗（FAIL）",
+    "expect": "FAIL",
+    "note": "gear_top_left 的 offset_xyz 高度寫成 0.15（齒輪頂面只有 0.05），TCP 落在物件包圍盒外，夾爪閉合抓空 → 沙盒判定抓取失敗 MISS。"
+  },
+  "Action": "Sequence",
+  "Nodes": [
+    {
+      "Node": "Sequence",
+      "Nodes": [
+        {
+          "Node": "FindGraspPoint",
+          "Target": "shaft_top",
+          "offset_xyz": [
+            0,
+            0.05,
+            -0.38
+          ],
+          "rot_euler": [
+            0,
+            0,
+            0
+          ],
+          "drop_xyz": [
+            -0.9,
+            0.15,
+            -0.3
+          ]
+        }
+      ]
+    },
+    {
+      "Node": "Sequence",
+      "Nodes": [
+        {
+          "Node": "FindGraspPoint",
+          "Target": "gear_top_left",
+          "offset_xyz": [
+            -0.4,
+            0.15,
+            -0.28
+          ],
+          "rot_euler": [
+            0,
+            0,
+            0
+          ],
+          "drop_xyz": [
+            -0.9,
+            0.15,
+            0.1
+          ]
+        }
+      ]
+    },
+    {
+      "Node": "Sequence",
+      "Nodes": [
+        {
+          "Node": "FindGraspPoint",
+          "Target": "central_t_assembly",
+          "offset_xyz": [
+            0,
+            0.15,
+            0
+          ],
+          "rot_euler": [
+            0,
+            1.57,
+            0
+          ],
+          "drop_xyz": [
+            0.9,
+            0.15,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

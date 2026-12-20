@@ -1,0 +1,82 @@
+{
+  "_demo": {
+    "title": "展示 3：抓取點貼牆 → 撞擊料箱（FAIL）",
+    "expect": "FAIL",
+    "note": "shaft_top 以橫向夾持 (rot_euler=[0,1.57,0])，夾爪掌撞到北牆；gear_top_right 也轉 90° 夾持，手指插進北牆。任務雖可完成，但碰撞 > 0 → FAIL。"
+  },
+  "Action": "Sequence",
+  "Nodes": [
+    {
+      "Node": "Sequence",
+      "Nodes": [
+        {
+          "Node": "FindGraspPoint",
+          "Target": "shaft_top",
+          "offset_xyz": [
+            0,
+            0.05,
+            -0.38
+          ],
+          "rot_euler": [
+            0,
+            1.57,
+            0
+          ],
+          "drop_xyz": [
+            -0.9,
+            0.15,
+            -0.3
+          ]
+        }
+      ]
+    },
+    {
+      "Node": "Sequence",
+      "Nodes": [
+        {
+          "Node": "FindGraspPoint",
+          "Target": "gear_top_right",
+          "offset_xyz": [
+            0.4,
+            0.05,
+            -0.28
+          ],
+          "rot_euler": [
+            0,
+            1.57,
+            0
+          ],
+          "drop_xyz": [
+            0.9,
+            0.15,
+            -0.3
+          ]
+        }
+      ]
+    },
+    {
+      "Node": "Sequence",
+      "Nodes": [
+        {
+          "Node": "FindGraspPoint",
+          "Target": "central_t_assembly",
+          "offset_xyz": [
+            0,
+            0.15,
+            0
+          ],
+          "rot_euler": [
+            0,
+            1.57,
+            0
+          ],
+          "drop_xyz": [
+            0.9,
+            0.15,
+            0.25
+          ]
+        }
+      ]
+    }
+  ]
+}

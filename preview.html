@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
+<link rel="icon" href="data:,">
+<title>GDO 試用版（Trial）v5.0 — 3D 動態沙盒</title>
+<link rel="stylesheet" href="preview.css">
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "cannon-es": "./vendor/cannon-es/cannon-es.js"
+} }
+</script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">GDO</div>
+    <div>
+      <div class="title">動態沙盒 · 幾何預覽與物理驗證</div>
+      <div class="sub">GDO 試用版（Trial）v5.0 — WesmartAI™</div>
+    </div>
+  </div>
+
+  <div class="transport">
+    <button id="btnPlay" class="primary" title="執行 / 暫停 (Space)"><span class="ico">▶</span><span class="lbl">執行排程</span></button>
+    <button id="btnStep" title="執行單一任務後暫停 (N)">⏭ 單步</button>
+    <button id="btnReset" title="重置場景 (R)">⟲ 重置</button>
+    <div class="seg" id="speedSeg" title="模擬速度">
+      <button data-speed="0.5">0.5×</button><button data-speed="1" class="on">1×</button><button data-speed="2">2×</button><button data-speed="4">4×</button>
+    </div>
+    <select id="demoSel" class="demo-sel" title="展示案例：切換即重置並載入">
+      <option value="">🎬 展示案例…</option>
+      <option value="bt_pass">① 標準三件夾取（PASS）</option>
+      <option value="bt_grasp_miss">② 抓取點偏離 → MISS</option>
+      <option value="bt_collision">③ 抓取點貼牆 → 碰撞</option>
+      <option value="bt_sequence">④ 依序推演—先移開障礙再夾取（預檢通過／PASS）</option>
+    </select>
+  </div>
+
+  <div class="state-chip" id="stateChip"><span class="dot"></span><span id="stateText">IDLE</span></div>
+</header>
+
+<main class="layout">
+  <section class="viewport" id="viewport">
+    <div id="canvasHost"></div>
+
+    <div class="overlay tl">
+      <div class="seg vertical" id="camSeg">
+        <button data-cam="iso" class="on" title="等角 (1)">等角</button>
+        <button data-cam="top" title="俯視 (2)">俯視</button>
+        <button data-cam="front" title="正視 (3)">正視</button>
+        <button data-cam="side" title="側視 (4)">側視</button>
+      </div>
+      <div class="toggles">
+        <label><input type="checkbox" id="tgFollow"> 跟隨夾爪</label>
+        <label><input type="checkbox" id="tgLabels" checked> 物件標籤 (L)</label>
+        <label><input type="checkbox" id="tgTrail" checked> TCP 軌跡 (T)</label>
+        <label><input type="checkbox" id="tgShadow" checked> 陰影</label>
+        <label title="開啟後，夾爪會實際推動接觸到的物件；關閉時只偵測不推擠"><input type="checkbox" id="tgResp"> 碰撞推擠</label>
+      </div>
+    </div>
+
+    <div class="overlay bl hud">
+      <div class="phase-bar" id="phaseBar"></div>
+      <div class="hud-grid">
+        <div><span>TASK</span><b id="hudTask">–</b></div>
+        <div><span>TCP X</span><b id="hudX">0.000</b></div>
+        <div><span>TCP Y</span><b id="hudY">0.000</b></div>
+        <div><span>TCP Z</span><b id="hudZ">0.000</b></div>
+        <div><span>GRIP</span><b id="hudGrip">0 mm</b></div>
+        <div><span>SIM t</span><b id="hudT">0.00 s</b></div>
+        <div><span>FPS</span><b id="hudFps">–</b></div>
+      </div>
+    </div>
+
+    <div class="overlay br legend">
+      <div><i class="sw tgt"></i>目前目標</div>
+      <div><i class="sw drop"></i>放置區</div>
+      <div><i class="sw path-a"></i>接近路徑</div>
+      <div><i class="sw path-c"></i>搬運路徑</div>
+      <div><i class="sw hit"></i>碰撞</div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </section>
+
+  <aside class="panel">
+    <nav class="tabs">
+      <button data-tab="timeline" class="on">任務時間軸</button>
+      <button data-tab="bt">BT 資料</button>
+      <button data-tab="report">驗證報告 <span class="badge" id="reportBadge"></span></button>
+    </nav>
+
+    <div class="tab on" id="tab-timeline">
+      <div class="summary" id="summaryStrip"></div>
+      <ol class="tasks" id="taskList"></ol>
+      <div class="events-h">事件紀錄</div>
+      <ul class="events" id="eventLog"></ul>
+    </div>
+
+    <div class="tab" id="tab-bt">
+      <div class="bt-tools">
+        <button id="btnApply" class="primary">✅ 套用 JSON</button>
+        <button id="btnFromMain">↺ 從主程式重新載入</button>
+        <button id="btnDefault">預設範例</button>
+      </div>
+      <div id="btMsg" class="msg"></div>
+      <textarea id="btInput" spellcheck="false"></textarea>
+      <div class="objs-h">場景中可用的 Target ID</div>
+      <div class="objs" id="objChips"></div>
+    </div>
+
+    <div class="tab" id="tab-report">
+      <div class="verdict" id="verdictBox">尚未執行</div>
+      <div class="report-tools">
+        <button id="btnExport" class="primary" disabled>⬇ 匯出 JSON</button>
+      </div>
+      <pre id="reportPre"></pre>
+    </div>
+  </aside>
+</main>
+
+<script type="module" src="preview.js"></script>
+</body>
+</html>
