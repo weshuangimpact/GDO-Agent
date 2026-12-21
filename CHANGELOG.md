@@ -1,5 +1,46 @@
 # 更新紀錄 / Changelog
 
+## v5.2.0（2026-12-21）— 依第二輪試用回饋調整
+
+### 呼叫穩定性
+- Google 服務忙碌（503／429／529）、逾時或網路錯誤時自動重試 3 次（約 2、5、10 秒，加少量隨機），畫面顯示「服務忙碌，第 n 次重試…」，可取消。
+- 重試仍失敗時，自動改用模型清單中的下一個模型（同一把金鑰），畫面顯示「○○ 忙碌，已改用 △△」，各步驟標示實際使用的模型；可在設定中關閉。金鑰無效、權限不足、請求格式錯誤不重試。
+- 任何失敗、取消、重試都不會清空或覆寫畫面上已有的內容：新結果通過格式檢查後才寫入；失敗時保留上一次的結果並標示。自動修正的每一輪也一樣。新一次呼叫開始時先清掉這一步舊的錯誤訊息。
+- Step 1 逾時改為可調（預設 120 秒），等待超過 30 秒時提示「影像較大或服務較慢」；照片上傳前先縮到長邊 1600 px。
+
+### 行為樹產生與自動修正
+- 程式自己算的建議抓取點會被自己的預檢判錯（薄物件時手指碰桌面）：修正抓取高度的算法，並把建議值改為「整棵樹先用預檢驗過」；各種形狀與尺寸窮舉測試，給出的建議值 100% 通過預檢，給不出時寫明原因。夾爪無法夾取的物件在 Step 1 就標示。
+- 錯誤清單去重（托盤由底板＋四面壁組成，同一個問題曾重複列出）。
+- `_scene` 一律由程式附上，不採用模型回傳的版本；修正迴圈中不改動場景。
+- 「自訂預檢規則」的預設值不再要求行為樹格式中沒有的 CloseGripper 節點；提示詞說明行為樹只有 FindGraspPoint 一種動作節點。
+- 兩輪修正仍失敗時，可按「改用程式計算的建議值重建行為樹」，標示「程式依幾何計算・非 AI 產生」。
+- 策略步驟去重：同一物件同一動作只留一筆。
+
+### 目標對照
+- 沙盒 FAIL 或預檢未通過時，不再顯示目標全部達成（原因：各子句只看物件位置與碰觸，夾爪碰桌面不屬於任何子句）。
+- 子目標分為達成、未達成、無法檢查三種；場景中找不到的東西、沙盒無法模擬的要求（例如「不可彎折」）列為無法檢查並計入分母，顯示「達成 a／未達成 b／無法檢查 c」。
+- Step 2 要求模型逐條交代目標裡的每一項要求；模型漏掉的部分由程式列為無法檢查。
+- 模型改寫使用者的要求時，Step 2 醒目顯示並需要按「接受這個改寫」才會繼續。
+- 新增子目標類型 placed_on（放在方塊頂面上；放在托盤上視同放進托盤），預檢與沙盒都會判定。
+
+### 其他
+- E-Stop 啟動時一併停用展示模式、載入展示檔、載入範例、開啟沙盒與所有 AI 按鈕，解除後恢復。
+- 載入展示檔開沙盒時，不再帶入上一輪的使用者目標。
+- 沙盒的俯視、正視、側視依場景範圍與視窗比例自動縮放；目標文字條改為每 0.25 秒更新一次（原本每一幀都重算）。
+- Step 1 提示詞補充：電纜等細長物也要列出、可分辨的容器蓋子獨立列出；結果旁顯示「本試用版以基本形狀代表物件」，物件名稱可直接修改。
+
+---
+
+## v5.2.0 (2026-12-21) — Second round of trial feedback (English summary)
+
+- Automatic retries (3 times, about 2/5/10 s) for busy service, timeouts and network errors, then automatic switching to the next model in the list (can be turned off); the model actually used is shown. Failures, cancels and retries never clear existing content.
+- Adjustable Step 1 timeout (default 120 s), a "slow service" hint after 30 s, and photos downscaled to 1600 px on the long side before upload.
+- Program-computed grasp and drop points always pass the program's own pre-check (exhaustively tested); ungraspable objects are flagged in Step 1; duplicate errors removed; `_scene` is always attached by the program; the default custom rule no longer requires an unsupported CloseGripper node; a "rebuild from computed values" button after two failed fix rounds.
+- Goals: never "all met" when the sandbox FAILs or the pre-check fails; three states (met / not met / cannot check), with missing objects and unsimulatable requirements counted; every requirement must be accounted for; reinterpretations need the user's approval; new placed_on check.
+- E-Stop disables demos, loading, opening the sandbox and all AI buttons; demo files no longer show a previous goal; orthographic views fit the scene; lighter per-frame work in the sandbox.
+
+---
+
 ## v5.1.0（2026-12-21）— Step 2–4 依照片與目標實際產生行為樹
 
 ### 新增

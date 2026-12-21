@@ -1,4 +1,4 @@
-# GDO 試用版（Trial）v5.1.0
+# GDO 試用版（Trial）v5.2.0
 
 **WesmartAI™ · 可信智慧整合有限公司**
 
@@ -28,10 +28,13 @@ GDO 用 AI 輔助產生機器人取放任務的行為樹（Behavior Tree，BT）
 
 **限制**：
 - 物件位置與大小由**單張照片估計**，僅為示意；Step 1 下方的俯視小圖可拖曳調整，也可直接改 JSON。程式會把重疊、超出工作區或尺寸不合理的物件做最小調整，並列出調整內容。
-- 沙盒用**簡化形狀**：方塊、圓柱、圓錐、齒輪、軸、彈簧、托盤／容器（另有內建 T 組件）；照片中其他形狀會以最接近的一種代替。
-- 每跑一次 Step 1–4 約呼叫 Gemini **4 次**（Step 3、4 需要修正時最多再加 2 次；選「內建場景」時 Step 1 不呼叫）。畫面上方會顯示本次累計呼叫次數。**費用由你的金鑰負擔。**
+- 沙盒用**簡化形狀**：方塊、圓柱、圓錐、齒輪、軸、彈簧、托盤／容器（另有內建 T 組件）；照片中其他形狀（例如電路板、電纜）會以最接近的一種代替，物件名稱可在 Step 1 修改。太薄、太小或太大而夾爪無法夾取的物件，Step 1 會直接標示。
+- **沙盒能檢查的要求**：放進托盤、放在方塊上、有沒有碰到、有沒有被移動、先後順序、總時間、有沒有碰撞。彎折、破損、受力、溫度等要求**無法檢查**，場景中找不到的東西也無法檢查；這些會列為「無法檢查」並計入分母，結果以「達成 a／未達成 b／無法檢查 c」顯示，不會顯示全部達成。
+- 模型若把你的要求改成不同意思（例如「放到蓋子上」改成「放進盒子裡」），Step 2 會醒目標示，需要你按「接受這個改寫」才會繼續。
+- 每跑一次 Step 1–4 約呼叫 Gemini **4 次**（Step 3、4 需要修正時最多再加 2 次；選「內建場景」時 Step 1 不呼叫）。Google 服務忙碌（503／429）、逾時或網路錯誤時會**自動重試 3 次**（約 2、5、10 秒），仍失敗時**自動改用模型清單中的下一個模型**（可在設定中關閉），所以實際呼叫次數可能更多。畫面上方會顯示本次累計呼叫次數，各步驟會標示實際使用的模型。**費用由你的金鑰負擔。**
+- 兩輪自動修正後行為樹仍未通過時，可按「改用程式計算的建議值重建行為樹」：以策略的搬移清單加上程式依幾何算出的抓取點與放置點組成，標示「程式依幾何計算・非 AI 產生」。
 - **影像與目標文字會送往 Google**（Gemini API）做辨識與產生；提示詞全文在 [`prompts.js`](prompts.js)，目標文字以 `<user_goal>` 區隔、當成資料處理。
-- 「行為樹 PASS／FAIL」表示行為樹在沙盒中能否執行；「目標 n/m 達成」表示有沒有完成你的目標，兩者分開顯示。
+- 「行為樹 PASS／FAIL」表示行為樹在沙盒中能否執行；「目標」表示有沒有完成你的目標，兩者分開顯示。行為樹 FAIL 或預檢未通過時，目標不算全部達成。
 
 ![範例照片＋目標：行為樹只搬藍色圓柱體到托盤，沙盒顯示五個物件，目標逐條對照 4/4](docs/04_photo_goal_result.png)
 
@@ -58,7 +61,9 @@ python -m http.server 8000
 - 金鑰**只存在這個分頁的記憶體**（輸入欄位）裡：不寫入 `localStorage`、cookie 或任何檔案，重新整理或關閉分頁就會清除。
 - 呼叫時金鑰放在 HTTP 標頭 `x-goog-api-key`，**只送往 Google 的 `generativelanguage.googleapis.com`**，不會出現在網址上，也不會傳給 WesmartAI 或其他第三方。頁面的 Content-Security-Policy 只允許連線到本站與這個網域。
 - 有金鑰時 Step 1–4 都會呼叫 Gemini（見上方「試用範圍」），要求以 JSON 結構化輸出；沒有金鑰時載入範例並標示「預製範例・未呼叫 AI」。上傳的影像只在瀏覽器內處理，按 Step 1「呼叫 AI 分析影像」時才連同金鑰送往 Google；目標文字在 Step 1–4 呼叫時送往 Google。
-- 模型下拉選單提供 `gemini-3.8-flash`、`gemini-3.6-flash`、`gemini-3.5-flash-lite`（依 Google 官方模型清單，2026-12-21 查核：三者皆為正式版，支援影像輸入與結構化輸出）。
+- 模型下拉選單提供 `gemini-3.8-flash`、`gemini-3.6-flash`、`gemini-3.5-flash-lite`（依 [Google 官方模型清單](https://ai.google.dev/gemini-api/docs/models)，2026-12-21 查核：三者皆為正式版，支援影像輸入與結構化輸出）；自動換模型時依這個順序。
+- **免費額度**：Google 的[定價頁](https://ai.google.dev/gemini-api/docs/pricing)目前寫明這三個模型都有免費層級（輸入與輸出標示「Free of charge」），免費層級的內容會被 Google 用於改善產品（「Used to improve our products」：Yes）；付費層級則不會。各模型的免費使用上限，官方[頻率限制頁](https://ai.google.dev/gemini-api/docs/rate-limits)說明要在 Google AI Studio 查看，本頁不列數字。超過免費上限或使用付費層級的費用由你的金鑰負擔。
+- 你自己的瀏覽器開發者工具看得到自己送出的請求（含金鑰標頭），這是瀏覽器的正常行為。
 - 主程式與沙盒分頁之間以 `postMessage` 傳遞行為樹與沙盒結果摘要（只接受同一網站、由主程式開啟的分頁），所以嵌在其他網站的頁框裡也能運作；同時寫一份到瀏覽器的 `localStorage`（`gdo_candidate_bt`、`gdo_sandbox_result`）作為備援。兩者都不含金鑰。
 
 ### 操作步驟
@@ -131,10 +136,13 @@ natural-language goal → behavior tree (BT) generation → pre-simulation check
 
 **Limitations**:
 - Object positions and sizes are **estimated from a single photo** and are only approximate. You can drag objects in the top-view map under Step 1 or edit the JSON. Overlapping, out-of-area or implausibly sized objects are adjusted minimally, and every adjustment is listed.
-- The sandbox uses **simplified shapes**: box, cylinder, cone, gear, shaft, spring, tray/container (plus the built-in T assembly). Other shapes are replaced by the closest one.
-- One run of Steps 1–4 makes about **4 Gemini calls** (up to 2 more when Steps 3–4 need fixes; none for Step 1 with the built-in scene). The running total is shown on the page. **Costs are charged to your key.**
+- The sandbox uses **simplified shapes**: box, cylinder, cone, gear, shaft, spring, tray/container (plus the built-in T assembly). Other shapes (for example a circuit board or a cable) are replaced by the closest one, and object names can be edited in Step 1. Objects that are too thin, too small or too large for the gripper are flagged in Step 1.
+- **What the sandbox can check**: placed into a tray, placed on a box, touched or not, moved or not, order, total time and collisions. Requirements such as bending, breakage, force or temperature **cannot be checked**, nor can things missing from the scene. They are listed as "cannot check" and counted in the total; the result reads "met a / not met b / cannot check c" and never shows all goals met.
+- If the model changes the meaning of a requirement (for example "on the lid" becomes "into the box"), Step 2 highlights it, and you must press "接受這個改寫" (accept this change) before continuing.
+- One run of Steps 1–4 makes about **4 Gemini calls** (up to 2 more when Steps 3–4 need fixes; none for Step 1 with the built-in scene). When Google is busy (503/429), times out or the network fails, each call is **retried 3 times** (about 2, 5 and 10 s); if it still fails, the **next model in the list is used automatically** (can be turned off), so the actual number of calls may be higher. The running total is shown on the page, and each step shows the model actually used. **Costs are charged to your key.**
+- If the behavior tree still fails after two rounds of fixes, press "改用程式計算的建議值重建行為樹" (rebuild from computed values): the tree is built from the plan's moves and grasp/drop points computed from geometry, and labeled "computed by the program, not generated by AI".
 - **The image and the goal text are sent to Google** (Gemini API). The full prompts are in [`prompts.js`](prompts.js); the goal text is wrapped in `<user_goal>` and treated as data.
-- "Behavior tree PASS/FAIL" says whether the tree can be executed in the sandbox; "goal n/m met" says whether your goal was achieved. They are shown separately.
+- "Behavior tree PASS/FAIL" says whether the tree can be executed in the sandbox; the goal line says whether your goal was achieved. They are shown separately. When the tree FAILs or the pre-check does not pass, the goal is never counted as fully met.
 
 ![Sample photo + goal: the tree moves only the blue cylinder into the tray; the sandbox shows all five objects; goal 4/4 met](docs/04_photo_goal_result.png)
 
@@ -159,7 +167,9 @@ Do not open `index.html` directly from disk (`file://`): browsers block the ES m
 - The key **stays only in the memory of this tab** (the input field). It is not written to `localStorage`, cookies or any file, and it is cleared when you reload or close the tab.
 - The key is sent in the `x-goog-api-key` HTTP header **only to Google's `generativelanguage.googleapis.com`**. It never appears in a URL and is not sent to WesmartAI or any other third party. The page's Content-Security-Policy only allows connections to its own origin and that domain.
 - With a key, Steps 1–4 call Gemini (see "Trial scope" above) and request JSON structured output; without a key, samples are loaded and labeled "預製範例・未呼叫 AI". Uploaded images are processed only in the browser and are sent to Google together with the key only when you press "呼叫 AI 分析影像" (analyze image with AI) in Step 1; the goal text is sent to Google in the Step 1–4 calls.
-- The model list offers `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.5-flash-lite` (checked against Google's official model list on 2026-12-21: all three are stable and support image input and structured output).
+- The model list offers `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.5-flash-lite` (checked against Google's [official model list](https://ai.google.dev/gemini-api/docs/models) on 2026-12-21: all three are stable and support image input and structured output); automatic model switching follows this order.
+- **Free tier**: Google's [pricing page](https://ai.google.dev/gemini-api/docs/pricing) currently shows a free tier for all three models (input and output "Free of charge"); content sent on the free tier is used to improve Google's products ("Used to improve our products": Yes), while paid-tier content is not. Free usage limits per model are shown in Google AI Studio according to the official [rate-limits page](https://ai.google.dev/gemini-api/docs/rate-limits); this page does not list numbers. Usage beyond the free limits, or on the paid tier, is charged to your key.
+- Your own browser's developer tools can show the requests you send (including the key header); this is normal browser behavior.
 - The main page and the sandbox tab exchange the behavior tree and the sandbox result summary with `postMessage` (only with a tab of the same site that the main page opened), so this also works when the page is embedded in a frame on another site. A copy is also written to the browser's `localStorage` (`gdo_candidate_bt`, `gdo_sandbox_result`) as a fallback. Neither ever holds the key.
 
 ### Steps
