@@ -1,4 +1,4 @@
-// GDO 試用版 v5.2：Gemini 呼叫（自動重試、自動換模型）、錯誤說明、各步驟輸出的程式檢查（不碰畫面）
+// GDO 試用版 v5.2.1：Gemini 呼叫（自動重試、自動換模型、schema 被拒時改用寬鬆格式、單次操作呼叫上限）、錯誤說明、各步驟輸出的程式檢查（不碰畫面）
 // 金鑰只由呼叫端傳入（取自頁面輸入欄），只放在 x-goog-api-key 標頭，只送往 generativelanguage.googleapis.com。
 
 import { normalizeScene, sceneFromDetections, BUILTIN_OBJECTS } from './scene.js';
@@ -10,6 +10,7 @@ export const MAX_CORRECTIONS = 2;        // Step 3、4 合計最多修正 2 輪
 const MAX_RESPONSE_CHARS = 200000;       // 模型回應大小上限
 const TIMEOUT_MS = 90000;
 export const STEP1_TIMEOUT_MS = 120000;   // Step 1 含影像，預設 120 秒（頁面可調）
+export const MAX_CALLS_PER_OP = 8;        // v5.2.1：按一次按鈕（一次操作）最多呼叫 Gemini 的總次數（含重試、換模型、寬鬆格式、修正）
 
 export class GeminiError extends Error {
   constructor(kind, message, hint) { super(message); this.name = 'GeminiError'; this.kind = kind; this.hint = hint; }
@@ -25,16 +26,32 @@ const ERR = {
   empty: ['模型沒有回傳內容', '請再試一次，或改選其他模型。'],
   network: ['無法連線到 Google', '請確認網路連線，或稍後再試。'],
   cancel: ['已取消', ''],
-  bad: ['請求格式錯誤（HTTP 400）', '請改選其他模型或稍後再試。'],
+  bad: ['請求被 Google 拒絕（HTTP 400）', '這類錯誤重試也不會成功，所以沒有重試、也沒有換模型；請展開下方「Google 回傳的原始訊息」查看原因。'],
+  schema: ['Google 拒絕了這一步的回傳格式（HTTP 400，schema 太複雜）', '已自動改用寬鬆格式模式。'],
+  format: ['模型回傳的 JSON 不符合這一步要求的格式', '請再試一次，或改選其他模型、手動編輯 JSON。'],
+  budget: ['已達本次操作的呼叫上限', '為避免消耗過多額度，已停止。請稍後再按一次，或改選其他模型。'],
 };
-const mk = (kind, extra) => new GeminiError(kind, ERR[kind][0] + (extra ? `：${extra}` : ''), ERR[kind][1]);
+const mk = (kind, extra, raw) => { const e = new GeminiError(kind, ERR[kind][0] + (extra ? `：${extra}` : ''), ERR[kind][1]); if (raw) e.raw = raw; return e; };
+// 400 的原因指向回傳格式（schema）本身 → 可以改用寬鬆格式再試；其他 400（金鑰、請求格式）不重試、不換模型
+const SCHEMA_400 = /too many states|schema|constraint|unsupported|response_?json_?schema|response_?schema/i;
+/** 單次操作的呼叫計數器（含重試、換模型、寬鬆格式、修正輪） */
+export function newBudget(max = MAX_CALLS_PER_OP) { return { max, used: 0 }; }
+// 本次工作階段（頁面開著的期間）內，哪些「模型｜步驟」已確定不能用 schema：之後直接用寬鬆格式，不再先撞一次 400
+const schemaOff = new Set();
+export function resetSchemaMemory() { schemaOff.clear(); }
+export function schemaMemory() { return [...schemaOff]; }
+/** 寬鬆格式模式：不送 responseJsonSchema，只要求 JSON，並把格式寫進提示詞（輸出由程式完整驗證） */
+export function lenientPrompt(prompt, schema) {
+  return `${prompt}\n【輸出格式】只輸出一個 JSON 物件，不要加任何說明文字或 \`\`\` 標記。JSON 的結構必須符合下列 JSON Schema（每個 required 欄位都要有；用不到的字串欄位填 ""，用不到的陣列填 []）：\n${JSON.stringify(schema)}`;
+}
 
 /**
  * 呼叫 Gemini generateContent，要求以 JSON 結構化輸出（generationConfig.responseMimeType＋responseJsonSchema）。
  * image：{ mimeType, data(base64) } 或 null。回傳解析後的 JSON 物件。
  */
-export async function callGemini({ apiKey, model, prompt, image = null, schema = null, signal = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
+export async function callGemini({ apiKey, model, prompt, image = null, schema = null, signal = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, budget = null }) {
   if (!apiKey) throw mk('key', '未輸入 API Key');
+  if (budget) { if (budget.used >= budget.max) throw mk('budget', `本次已呼叫 ${budget.used} 次（上限 ${budget.max} 次）`); budget.used++; }
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const parts = [{ text: prompt }];
   if (image) parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
@@ -58,13 +75,16 @@ export async function callGemini({ apiKey, model, prompt, image = null, schema =
   let text = '';
   try { text = await res.text(); } catch { text = ''; }
   if (!res.ok) {
-    const msg = (() => { try { const j = JSON.parse(text); return String((j.error && (j.error.message || j.error.status)) || ''); } catch { return ''; } })().slice(0, 160);
-    if (res.status === 400 && /api[_ ]?key/i.test(msg + text)) throw mk('key', msg);
-    if (res.status === 401 || res.status === 403) throw mk('key', `HTTP ${res.status}`);
-    if (res.status === 404) throw mk('model', model);
-    if (res.status === 429) throw mk('quota');
-    if (res.status >= 500) throw mk('server', `HTTP ${res.status}`);   // 含 503 忙碌、529 過載
-    throw mk('bad', msg);
+    const full = (() => { try { const j = JSON.parse(text); return String((j.error && (j.error.message || j.error.status)) || ''); } catch { return ''; } })() || String(text || '').slice(0, 600);
+    const raw = `HTTP ${res.status}：${full.slice(0, 1500)}`;   // Google 回傳的原始訊息（畫面上可展開）
+    const msg = full.slice(0, 160);
+    if (res.status === 400 && /api[_ ]?key/i.test(full)) throw mk('key', msg, raw);
+    if (res.status === 401 || res.status === 403) throw mk('key', `HTTP ${res.status}`, raw);
+    if (res.status === 404) throw mk('model', model, raw);
+    if (res.status === 429) throw mk('quota', '', raw);
+    if (res.status >= 500) throw mk('server', `HTTP ${res.status}`, raw);   // 含 503 忙碌、529 過載
+    if (res.status === 400 && schema && SCHEMA_400.test(full)) throw mk('schema', '', raw);
+    throw mk('bad', msg, raw);
   }
   let data;
   try { data = JSON.parse(text); } catch { throw mk('badjson'); }
@@ -107,16 +127,29 @@ export async function callWithRetry(opts) {
   const delays = Array.isArray(opts.retryDelays) ? opts.retryDelays : RETRY_DELAYS_MS;
   const say = (t) => { if (typeof opts.onStatus === 'function') opts.onStatus(t); };
   const switched = [];
-  let retries = 0, last = null;
+  let retries = 0, last = null, lenientUsed = false, schemaRejected = false;
+  const memKey = (m) => `${m}|${opts.step || '?'}`;
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi];
     for (let attempt = 0; attempt <= delays.length; attempt++) {
+      const lenient = !!opts.schema && schemaOff.has(memKey(model));
       try {
-        const data = await callGemini({ ...opts, model });
-        return { data, model, switched, retries };
+        const data = await callGemini({ ...opts, model, ...(lenient ? { schema: null, prompt: lenientPrompt(opts.prompt, opts.schema) } : {}) });
+        return { data, model, switched, retries, lenient: lenient || lenientUsed, schemaRejected };
       } catch (e) {
+        if (e instanceof GeminiError && e.kind === 'budget' && last) {   // 到上限：一併說明最後一次失敗的原因
+          e.message += `。最後一次錯誤：${last.message}（試過的模型：${models.slice(0, mi + 1).join('、')}）`;
+          e.hint = [last.hint, e.hint].filter(Boolean).join(' '); if (last.raw) e.raw = last.raw; e.lastKind = last.kind;
+          throw e;
+        }
         last = e;
         if (!(e instanceof GeminiError) || e.kind === 'cancel') throw e;
+        if (e.kind === 'schema' && !lenient) {              // schema 被拒：同一次操作內改用寬鬆格式，同一個模型立刻再試（不算重試、不換模型）
+          schemaOff.add(memKey(model)); lenientUsed = true; schemaRejected = true;
+          say('Google 拒絕了這一步的回傳格式（schema），已改用寬鬆格式模式');
+          if (typeof opts.onLenient === 'function') opts.onLenient(model, e);
+          attempt--; continue;
+        }
         if (e.kind === 'model') break;                       // 這個模型不能用 → 直接換下一個
         if (!RETRYABLE.has(e.kind)) throw e;
         if (attempt === delays.length) break;
@@ -136,7 +169,70 @@ export async function callWithRetry(opts) {
     opts.autoSwitch === false ? '可開啟「自動換模型」，或改選其他模型、稍後再試。' : '所有模型都暫時無法使用，請稍後再試。');
   throw err;
 }
-const call = async (opts, extra) => { const r = await callWithRetry({ ...opts, ...extra }); if (typeof opts.onUsed === 'function') opts.onUsed(r); return r.data; };
+
+// ---------------------------------------------------------------- 程式端格式驗證（schema 只留結構與必要 enum，其餘在這裡檢查）
+// 選用欄位：缺少或為 null 時由程式補預設值，不算格式錯誤
+const OPTIONAL_KEYS = new Set(['color', 'size_cm', 'target_label', 'destination_label', 'task_summary', 'failure_modes', 'not_found', 'requirements', 'reinterpreted', 'unverifiable',
+  'clause_ids', 'reason', 'id', 'place', 'target', 'object', 'before', 'after', 'seconds', 'destination', 'strategy_summary', 'changed_to']);
+/** 依 JSON Schema 子集（type、properties、required、enum、items）檢查；回傳錯誤清單（最多 12 條） */
+export function validateShape(schema, v, path = '$', out = []) {
+  if (out.length >= 12 || !schema) return out;
+  const types = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
+  const ok = (t) => t === 'null' ? v === null : t === 'array' ? Array.isArray(v) : t === 'object' ? !!v && typeof v === 'object' && !Array.isArray(v)
+    : t === 'integer' || t === 'number' ? typeof v === 'number' && Number.isFinite(v) : typeof v === t;
+  if (types.length && !types.some(ok)) { out.push(`${path} 應為 ${types.join('/')}（收到 ${v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v}）`); return out; }
+  if (schema.enum && !schema.enum.includes(v)) out.push(`${path} 的值「${String(v).slice(0, 30)}」不在允許的選項中（${schema.enum.join('、')}）`);
+  if (Array.isArray(v) && schema.items) v.forEach((x, i) => validateShape(schema.items, x, `${path}[${i}]`, out));
+  if (v && typeof v === 'object' && !Array.isArray(v) && schema.properties) {
+    for (const k of schema.required || []) if ((v[k] === undefined || v[k] === null) && !OPTIONAL_KEYS.has(k)) out.push(`${path}.${k} 缺少`);
+    for (const [k, sub] of Object.entries(schema.properties)) if (v[k] !== undefined && v[k] !== null) validateShape(sub, v[k], `${path}.${k}`, out);
+  }
+  return out;
+}
+/** 舊格式相容：Step 2 子句的 check 物件 → 扁平欄位；Step 4 巢狀 Nodes → tasks（展示檔、手動貼上的舊 JSON 仍可用） */
+export function toModelShape(step, d) {
+  if (!d || typeof d !== 'object') return d;
+  if (step === 2 && Array.isArray(d.goal_clauses)) {
+    d = { ...d, goal_clauses: d.goal_clauses.map((c) => (c && typeof c === 'object' && c.check && typeof c.check === 'object' && c.type === undefined)
+      ? { id: c.id, clause: c.clause, type: c.check.type, target: c.check.target, place: c.check.container || c.check.support, object: c.check.object, before: c.check.before, after: c.check.after, seconds: c.check.seconds }
+      : c) };
+  }
+  if (step === 4 && !Array.isArray(d.tasks) && Array.isArray(d.Nodes)) d = { tasks: btTasks(d) };
+  return d;
+}
+/** 各步驟另外的檢查（數量上限、數值範圍等原本寫在 schema 裡的限制） */
+function extraShapeErrors(step, d) {
+  const e = [];
+  if (step === 1) {
+    if (!Array.isArray(d.objects) || !d.objects.length) e.push('$.objects 沒有任何物件');
+    (d.objects || []).forEach((o, i) => { if (o && !(Array.isArray(o.box_2d) && o.box_2d.length === 4)) e.push(`$.objects[${i}].box_2d 必須是 4 個數值`); });
+  }
+  if (step === 4 && Array.isArray(d.tasks) && !d.tasks.length) e.push('$.tasks 沒有任何任務');
+  return e;
+}
+export function shapeErrors(step, schema, d) { const s = toModelShape(step, d); const e = validateShape(schema, s); return e.length ? e : extraShapeErrors(step, s); }
+
+/**
+ * 一次 AI 呼叫＋格式驗證。extra：{ prompt, schema, step, image, fixFormat }
+ * fixFormat（預設 true）：格式不合時自動多呼叫一次修正（Step 1、2 用；Step 3、4 交給既有的修正迴圈）。
+ * 回傳 { data（已轉成模型格式）, formatErrors, lenient, model }
+ */
+export async function callStep(opts, extra) {
+  const o = { ...opts, ...extra };
+  let r = await callWithRetry(o);
+  let lenient = r.lenient;
+  let errs = o.schema ? shapeErrors(o.step, o.schema, r.data) : [];
+  if (errs.length && o.fixFormat !== false) {
+    if (typeof o.onStatus === 'function') o.onStatus('回傳格式不符，呼叫 Gemini 修正格式…');
+    r = await callWithRetry({ ...o, prompt: `${o.prompt}\n上一次的輸出不符合要求的格式，問題如下，請重新輸出完整、正確的 JSON：\n${errs.map((x) => '- ' + x).join('\n')}` });
+    lenient = lenient || r.lenient;
+    errs = shapeErrors(o.step, o.schema, r.data);
+    if (errs.length) { if (typeof opts.onUsed === 'function') opts.onUsed({ ...r, lenient }); throw mk('format', errs.slice(0, 3).join('；')); }
+  }
+  if (typeof opts.onUsed === 'function') opts.onUsed({ ...r, lenient });
+  return { data: toModelShape(o.step, r.data), formatErrors: errs, lenient, model: r.model };
+}
+const call = async (opts, extra) => (await callStep(opts, extra)).data;
 export { call as callAI };
 
 // ---------------------------------------------------------------- 場景
@@ -151,11 +247,12 @@ export function sceneIds(scene) { return scene ? scene.objects.map((o) => o.id) 
 
 /** Step 1：Gemini 影像辨識 → 編輯器用的 JSON（scene＋目標物件＋調整紀錄） */
 export async function runStep1(opts) {
-  const det = await call({ timeoutMs: STEP1_TIMEOUT_MS, ...opts }, { prompt: scenePrompt(opts.goal), image: opts.image, schema: SCENE_SCHEMA });
+  const det = await call({ timeoutMs: STEP1_TIMEOUT_MS, ...opts }, { prompt: scenePrompt(opts.goal), image: opts.image, schema: SCENE_SCHEMA, step: 1 });
   return sceneJsonFromDetections(det);
 }
 /** Step 1 辨識結果 → 編輯器 JSON：場景＋目標物件＋調整紀錄＋夾爪無法夾取的物件 */
 export function sceneJsonFromDetections(det) {
+  det = { ...(det || {}), objects: (Array.isArray(det && det.objects) ? det.objects : []).slice(0, 16) };   // 數量上限由程式處理（schema 不放 maxItems）
   const raw = sceneFromDetections(det);
   const { scene, adjustments, errors } = normalizeScene(raw);
   const byLabel = (l) => { if (!l) return null; const i = (det.objects || []).findIndex((o) => o && o.label === l); return i >= 0 && raw.objects[i] ? raw.objects[i].id : null; };
@@ -194,7 +291,8 @@ export function checkUnderstanding(u, scene, goal = '') {
   const modelNotFound = notFound.length > 0;
   const idMap = {};   // 模型給的子句 id → 程式重新編號後的 id
   let n = 0;
-  for (const c of Array.isArray(u && u.goal_clauses) ? u.goal_clauses : []) {
+  for (let c of (Array.isArray(u && u.goal_clauses) ? u.goal_clauses : []).slice(0, 10)) {
+    c = clauseFromFlat(c);
     const label = S(c && c.clause, 40);
     if (!c || typeof c !== 'object' || !c.check || !CHECK_TYPES.includes(c.check.type)) { problems.push(`略過格式不符的子句：${JSON.stringify(c).slice(0, 80)}`); continue; }
     const ck = { type: c.check.type };
@@ -251,8 +349,22 @@ export function checkUnderstanding(u, scene, goal = '') {
   return { understanding: out, problems, notFound: out.not_found, needsAccept: out.reinterpreted.length > 0 };
 }
 
+/** v5.2.1 模型格式（扁平：type、target、place、object、before、after、seconds）→ 內部格式（check 物件） */
+function clauseFromFlat(c) {
+  if (!c || typeof c !== 'object' || (c.check && typeof c.check === 'object') || typeof c.type !== 'string') return c;
+  const ck = { type: c.type };
+  const str = (x) => (typeof x === 'string' && x.trim() ? x.trim() : undefined);
+  if (str(c.target)) ck.target = str(c.target);
+  if (str(c.object)) ck.object = str(c.object);
+  if (str(c.before)) ck.before = str(c.before);
+  if (str(c.after)) ck.after = str(c.after);
+  if (str(c.place)) { if (c.type === 'placed_on') ck.support = str(c.place); else ck.container = str(c.place); }
+  if (c.seconds !== undefined && c.seconds !== null && c.seconds !== '') ck.seconds = c.seconds;
+  return { id: c.id, clause: c.clause, check: ck };
+}
+
 export async function runStep2(opts) {
-  const u = await call(opts, { prompt: goalPrompt(opts.goal, opts.scene), schema: GOAL_SCHEMA });
+  const u = await call(opts, { prompt: goalPrompt(opts.goal, opts.scene), schema: GOAL_SCHEMA, step: 2 });
   return checkUnderstanding(u, opts.scene, opts.goal);
 }
 
@@ -269,7 +381,7 @@ function placeGoals(understanding) {
 export function cleanPlan(plan) {
   const steps = Array.isArray(plan && plan.steps) ? plan.steps : [];
   const seen = new Set(), kept = [], removed = [];
-  for (const st of steps.slice().sort((a, b) => (a.order || 0) - (b.order || 0))) {
+  for (const st of steps.slice(0, 10).sort((a, b) => (Number(a && a.order) || 0) - (Number(b && b.order) || 0))) {
     if (!st || typeof st !== 'object') continue;
     const k = `${st.action}|${st.object}`;
     if (seen.has(k)) { removed.push(`${st.object}（${st.action}）`); continue; }
@@ -347,10 +459,19 @@ export function cleanBT(bt, scene) {
   const out = { Action: 'Sequence', Nodes: [] };
   const leaves = [];
   const walk = (n) => { if (!n || typeof n !== 'object') return; if (n.Node === 'FindGraspPoint') leaves.push(n); (Array.isArray(n.Nodes) ? n.Nodes : []).forEach(walk); };
-  walk(bt);
-  for (const l of leaves) out.Nodes.push({ Node: 'Sequence', Nodes: [{ Node: 'FindGraspPoint', Target: String(l.Target ?? ''), offset_xyz: l.offset_xyz, rot_euler: l.rot_euler, drop_xyz: l.drop_xyz }] });
+  if (bt && Array.isArray(bt.tasks)) bt.tasks.forEach((t) => { if (t && typeof t === 'object') leaves.push(t); });   // v5.2.1 模型格式：扁平的 tasks 清單
+  else walk(bt);
+  for (const l of leaves.slice(0, 10)) out.Nodes.push({ Node: 'Sequence', Nodes: [{ Node: 'FindGraspPoint', Target: String(l.Target ?? ''), offset_xyz: l.offset_xyz, rot_euler: l.rot_euler, drop_xyz: l.drop_xyz }] });
   if (scene) out._scene = scene;
   return out;
 }
 
-export { planPrompt, btPrompt, PLAN_SCHEMA, BT_SCHEMA, movesFromPlan };
+/** 行為樹 → 扁平任務清單（修正提示詞用；與 Step 4 的模型格式相同） */
+export function btTasks(bt) {
+  const l = [];
+  const w = (n) => { if (!n || typeof n !== 'object') return; if (n.Node === 'FindGraspPoint') l.push({ Target: n.Target, offset_xyz: n.offset_xyz, rot_euler: n.rot_euler, drop_xyz: n.drop_xyz }); (Array.isArray(n.Nodes) ? n.Nodes : []).forEach(w); };
+  if (bt && Array.isArray(bt.tasks)) return bt.tasks.slice();
+  w(bt); return l;
+}
+
+export { planPrompt, btPrompt, PLAN_SCHEMA, BT_SCHEMA, SCENE_SCHEMA, GOAL_SCHEMA, movesFromPlan };

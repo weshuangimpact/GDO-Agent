@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com">
     <link rel="icon" href="data:,">
-    <title>GDO 試用版（Trial）v5.2.0 - WesmartAI™</title>
+    <title>GDO 試用版（Trial）v5.2.1 - WesmartAI™</title>
     <style>
         /* 與 3D 沙盒 (preview.css) 共用同一套色票、字體、圓角與按鈕樣式 */
         :root {
@@ -224,6 +224,9 @@
         .fix-log ol { margin: 6px 0 0 18px; padding: 0; } .fix-log li { margin: 6px 0; } .fix-log li small { display: block; color: var(--muted); }
         .fix-log .ok { color: var(--green); } .fix-log .bad { color: var(--red); }
         .step-note .up { display: block; color: var(--orange); }
+        .step-note .raw-err { margin-top: 4px; font-size: 12px; }
+        .step-note .raw-err summary { cursor: pointer; color: var(--dim); }
+        .step-note .raw-err pre { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; margin: 4px 0 0; padding: 6px; background: rgba(0,0,0,.25); border-radius: 4px; }
         .step-note .nf { display: block; color: var(--red); font-weight: 600; }
         .chip.calls { background: #1d2a3d; color: #9cc2ff; }
         .sb-sim-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
@@ -307,7 +310,7 @@
         <div class="logo">GDO</div>
         <div><h1>WesmartAI™</h1><h2>可信智慧整合有限公司</h2></div>
     </div>
-    <h3><abbr title="GDO：本工具的產品名稱（見下方「名詞說明」）">GDO</abbr> 試用版（Trial）v5.2.0<span>口語目標 → 行為樹（<abbr title="BT（Behavior Tree，行為樹）：把機器人任務拆成節點與執行順序的樹狀結構">BT</abbr>）→ 模擬前預檢 → 3D 沙盒</span></h3>
+    <h3><abbr title="GDO：本工具的產品名稱（見下方「名詞說明」）">GDO</abbr> 試用版（Trial）v5.2.1<span>口語目標 → 行為樹（<abbr title="BT（Behavior Tree，行為樹）：把機器人任務拆成節點與執行順序的樹狀結構">BT</abbr>）→ 模擬前預檢 → 3D 沙盒</span></h3>
 
     <div class="side-card">
         <div class="row"><span>目前步驟</span><b id="sideStep">Step 1 · VLM 環境建模</b><div class="mini-steps" id="miniSteps"><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -392,7 +395,7 @@
                 <label class="chk"><input type="checkbox" id="autoModel" checked> 服務忙碌時自動換模型</label>
                 <label class="num">Step 1 逾時 <input type="number" id="step1Timeout" min="30" max="600" step="10" value="120"> 秒</label>
             </div>
-            <div class="field-note">遇到 503／429／逾時／網路錯誤會自動重試 3 次（約 2、5、10 秒）；仍失敗時依上方清單順序改用下一個模型（同一把金鑰），畫面會標示實際使用的模型。</div>
+            <div class="field-note">遇到 503／429／逾時／網路錯誤會自動重試 3 次（約 2、5、10 秒）；仍失敗時依上方清單順序改用下一個模型（同一把金鑰），畫面會標示實際使用的模型。HTTP 400 不重試、不換模型；按一次按鈕最多呼叫 8 次（含重試、換模型、修正）。</div>
 
             <div class="file-row">
                 <div><label>視覺影像 (RGB)</label><input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp"></div>
@@ -834,6 +837,17 @@
         p.classList.add('stale');
         document.getElementById('sbStale').textContent = '上一輪結果（已過時）' + (reason ? '：' + reason : '');
     }
+    // v5.2.1：重跑上游、載入展示檔／範例、展示模式時，區塊 3 的舊結果直接清掉（不只標成過時）
+    function clearSandboxResult(reason) {
+        document.getElementById('resultPanel').classList.remove('stale');
+        const el = document.getElementById('sandboxResult');
+        el.className = '';
+        el.innerHTML = `<div class="verdict">—<small>3D 沙盒尚未回傳結果${reason ? `（${escapeHtml(reason)}，舊結果已清除）` : ''}</small></div>`
+            + ['成功任務', '碰撞', '排程總時間', '任務數', '語意目標'].map((k) => `<div class="kpi"><span>${k}</span><b>–</b></div>`).join('');
+        document.getElementById('sbTrialNote').textContent = '';
+        const s = document.getElementById('sideSandbox'); if (s) { s.textContent = '尚未執行'; s.className = ''; }
+        try { localStorage.removeItem('gdo_sandbox_result'); } catch {}
+    }
     function showSandboxResult(r, stale) {
         if (!r) return;
         if (r.state === 'running') { markResultStale('3D 沙盒正在執行新的一輪'); setSys(`3D 沙盒執行中（${r.total} 個任務）`, 'run'); return; }
@@ -915,13 +929,16 @@
     let step1FromAi = false;   // Step 1 最近一次是否為 AI 實際辨識結果
     const SRC_TEXT = { sample: '預製範例・未呼叫 AI', ai: 'AI 實際辨識結果', edited: '已手動編輯', builtin: '內建場景・未呼叫 AI', gen: 'AI 依場景與目標產生', geo: '程式依幾何計算・非 AI 產生' };
     const upstreamChanged = { 2: false, 3: false, 4: false };   // 上游步驟在本步產生之後被改過
+    const upstreamReset = { 2: false, 3: false, 4: false };     // v5.2.1：上游重新產生後，本步的舊結果已清掉、需重新產生
     const stepNotes = { 1: '', 2: '', 3: '', 4: '' };           // 本步 AI 產生時的附註（找不到的物件、修正結果等）
     function renderSrc() {
         for (let n = 1; n <= 4; n++) {
             const s = stepSrc[n], b = document.getElementById('srcBadge' + n), note = document.getElementById('srcNote' + n);
             b.hidden = !s; b.textContent = s ? SRC_TEXT[s] : ''; b.className = 'src-badge' + (s ? ' ' + s : '');
             let html = '';
-            if (n === 1 && s === 'sample') html = '沒有 Gemini API Key，已載入內建範例（未呼叫 AI）。輸入自己的金鑰後，Step 1–4 會依你的照片與目標實際產生。';
+            // v5.2.1：每次重繪都重新判斷有沒有金鑰（不在頁面載入或載入展示檔時只判斷一次）
+            const keyIn = hasKey();
+            if (n === 1 && s === 'sample') html = keyIn ? '已載入內建範例（未呼叫 AI）。按「呼叫 AI 分析影像」會用你輸入的金鑰依照片與目標實際產生。' : '沒有 Gemini API Key，已載入內建範例（未呼叫 AI）。輸入自己的金鑰後，Step 1–4 會依你的照片與目標實際產生。';
             if (n === 1 && s === 'builtin') html = '使用內建的齒輪／軸場景（未呼叫 AI）。Step 2–4 仍會依你的目標實際產生。';
             if (n === 1 && s === 'ai') {
                 const v = (() => { try { return JSON.parse(document.getElementById('outVlm').value); } catch { return null; } })();
@@ -931,12 +948,16 @@
             if (n > 1 && s === 'gen') html = 'Gemini 依 Step 1 的場景與你的目標實際產生。';
             if (stepNotes[n]) html += stepNotes[n];
             if (n > 1 && s && upstreamChanged[n]) html += '<span class="up">上游已變更，建議重新產生。</span>';
+            if (n > 1 && !s && upstreamReset[n]) html += '<span class="up">上游已變更，需重新產生。</span>';
             if (n > 1 && s === 'sample') {
-                html = '沒有 Gemini API Key，已載入內建範例：不會依你輸入的目標產生內容，你可以直接編輯下方 JSON 再做預檢。';
+                html = keyIn ? '已載入內建範例（預製資料・未呼叫 AI）：不會依你輸入的目標產生內容。要依你的場景與目標產生，請按「依場景與目標產生」。'
+                    : '沒有 Gemini API Key，已載入內建範例：不會依你輸入的目標產生內容，你可以直接編輯下方 JSON 再做預檢。';
                 if (step1FromAi) html += '<span class="warn">以下範例使用內建的齒輪／軸場景，與你上傳的影像和輸入的目標無關。</span>';
             }
             note.innerHTML = html;
         }
+        const a1 = document.getElementById('aiNote1');
+        if (a1) a1.textContent = hasKey() ? `已輸入金鑰：Step 1–4 會依你的照片與目標實際呼叫 Gemini 產生（按一次按鈕最多呼叫 ${window.GDOPipe ? window.GDOPipe.MAX_CALLS_PER_OP : 8} 次）。` : '沒有 Gemini API Key 時載入內建範例；輸入自己的金鑰後，Step 1–4 會依你的照片與目標實際產生。';
         renderGovTrialNote();
     }
     function setSrc(n, s) { stepSrc[n] = s; if (n === 1) step1FromAi = s === 'ai' || (s === 'edited' && step1FromAi); renderSrc(); }
@@ -993,13 +1014,49 @@
     }
 
     // --- AI Generation Handlers ---
-    const hasKey = () => !!document.getElementById('apiKey').value.trim();
+    function hasKey() { const k = document.getElementById('apiKey'); return !!(k && k.value.trim()); }
+    // ---------- v5.2.1：重跑上游／載入範例時重置下游 ----------
+    /** 第 step 步之後的步驟中，有內容的清單 */
+    function downstreamWithContent(step) { const l = []; for (let m = step + 1; m <= 4; m++) if (document.getElementById(OUT_IDS[m]).value.trim()) l.push(m); return l; }
+    /** 清掉 step 之後各步驟的內容、確認狀態、修正紀錄，以及 Step 5 與區塊 3 的舊結果 */
+    function resetDownstream(step, reason) {
+        for (let m = step + 1; m <= 4; m++) {
+            const had = !!document.getElementById(OUT_IDS[m]).value.trim();
+            setField(OUT_IDS[m], '');
+            stepSrc[m] = null; stepNotes[m] = ''; upstreamChanged[m] = false; upstreamReset[m] = had;
+            stepModel[m] = ''; usedNotes[m] = null;
+            if (m >= 3) document.getElementById('fixLog' + m).hidden = true;
+        }
+        if (step < 4) { step3Used = step < 3 ? 0 : step3Used; }
+        for (let m = step + 1; m <= 5; m++) stepState[m] = 'pending';
+        if (stepState[step] === 'done') stepState[step] = 'active';
+        resetGovAndResult(reason);
+        renderSrc(); validateAll(); renderStepper();
+    }
+    /** Step 5 預檢結果與區塊 3 的沙盒結果清掉（不留上一輪的數字） */
+    function resetGovAndResult(reason) {
+        govResult = null; lastGovCheck = null; govBtSample = false;
+        const gov = document.getElementById('outGov'); gov.innerText = '等待輸入...'; gov.className = '';
+        document.getElementById('btnCont5').style.display = 'none';
+        document.getElementById('btnFailView').style.display = 'none';
+        if (stepState[5] !== 'pending') stepState[5] = 'pending';
+        clearSandboxResult(reason);
+    }
+    /** 重跑或載入前的確認：會覆寫你改過的欄位，或會清掉下游已有的結果時才問 */
+    async function confirmStepReplace(step, title, note) {
+        const outId = OUT_IDS[step];
+        const mod = userModified([outId]);
+        const down = downstreamWithContent(step);
+        if (!mod.length && !down.length) return true;
+        const dn = down.length ? `<p>確認後，<b>Step ${down.join('、')} 的內容、確認狀態</b>，以及 Step 5 預檢與區塊 3 的沙盒結果都會清掉，標示為「上游已變更，需重新產生」（新結果寫入時才清；失敗則全部保留不變）。</p>` : '';
+        return askConfirm({ title, fields: mod, note: (note ? note : '') + dn, ok: '確定' });
+    }
     async function runAiStep(step) {
         if (eStopTriggered) { toast('E-Stop 啟動中，AI 生成已停用。', 'err'); return; }
         if (hasKey()) return runGenStep(step);   // v5.1：有金鑰 → 依場景與目標實際產生
         const outId = OUT_IDS[step];
         const willCallAi = false;
-        if (!willCallAi && !(await confirmOverwrite([outId], `載入 Step ${step} 範例輸出`, '範例為內建的齒輪／軸場景，不會依你的影像或目標產生。'))) return;
+        if (!willCallAi && !(await confirmStepReplace(step, `載入 Step ${step} 範例輸出`, '範例為內建的齒輪／軸場景，不會依你的影像或目標產生。'))) return;
         const btn = document.querySelector(`#step${step} .btn-ai`);
         if (btn) { btn.classList.add('loading'); btn.disabled = true; }
         if (stepState[step] === 'pending') setStep(step, 'active');
@@ -1014,12 +1071,16 @@
                     setField('outVlm', JSON.stringify(res, null, 2));
                     setSrc(1, 'ai');
                 } else {
-                    setField('outVlm', await sampleField('outVlm'));
+                    const v = await sampleField('outVlm');
+                    resetDownstream(1, '已載入 Step 1 範例');
+                    setField('outVlm', v);
                     setSrc(1, 'sample');
                 }
             } else {
                 getEditorJson(OUT_IDS[step - 1]);
-                setField(outId, await sampleField(outId));   // Step 4 範例 = demo/bt_pass.json 的任務
+                const v = await sampleField(outId);
+                resetDownstream(step, `已載入 Step ${step} 範例`);
+                setField(outId, v);   // Step 4 範例 = demo/bt_pass.json 的任務
                 setSrc(step, 'sample');
                 if (step === 4) markResultStale('已載入新的 BT');
             }
@@ -1034,7 +1095,7 @@
     // ======================================================================
     // v5.1：依照片（或內建場景）與目標，實際呼叫 Gemini 產生 Step 1–4
     // ======================================================================
-    let aiCalls = 0, aiAbort = null, step3Used = 0, genBusy = false;
+    let aiCalls = 0, aiAbort = null, step3Used = 0, genBusy = false, opBudget = null;
     const stepModel = { 1: '', 2: '', 3: '', 4: '' };   // 各步驟實際使用的模型（自動換模型時與選單不同）
     const countingFetch = (...a) => { aiCalls++; document.getElementById('aiCalls').textContent = `Gemini 呼叫 ${aiCalls} 次`; return fetch(...a); };
     const modelList = () => [...document.getElementById('geminiModel').options].map((o) => o.value);
@@ -1044,11 +1105,13 @@
             autoSwitch: document.getElementById('autoModel').checked,
             goal: document.getElementById('semanticGoal').value.trim(), signal: aiAbort.signal, fetchImpl: countingFetch,
             timeoutMs: window.__gdoAiTimeoutMs || undefined, retryDelays: window.__gdoRetryDelays || undefined,
-            onStatus: (t) => setAiStatus(step, t), onUsed: (r) => { stepModel[step] = r.model; if (r.switched.length) usedNotes[step] = r.switched; },
+            onStatus: (t) => setAiStatus(step, t), onUsed: (r) => { stepModel[step] = r.model; if (r.switched && r.switched.length) usedNotes[step] = r.switched; if (r.lenient) stepLenient[step] = true; },
+            budget: opBudget, step,
             ...extra,
         };
     }
     const usedNotes = { 1: null, 2: null, 3: null, 4: null };
+    const stepLenient = { 1: false, 2: false, 3: false, 4: false };   // v5.2.1：這一步這次是否改用寬鬆格式模式
     let aiStatusBase = '';
     function setAiStatus(step, text, extraNote) {
         const el = document.getElementById('aiStatus' + step);
@@ -1097,7 +1160,9 @@
     const modelNote = (step) => {
         const sel = document.getElementById('geminiModel').value, used = stepModel[step], sw = usedNotes[step];
         if (!used) return '';
-        return `<span class="model-used">實際使用模型：${escHtml(used)}${used !== sel ? `（${sw && sw.length ? sw.map((x) => `${escHtml(x.from)} 忙碌，已改用 ${escHtml(x.to)}`).join('；') : `選單為 ${escHtml(sel)}`}）` : ''}</span>`;
+        return `<span class="model-used">實際使用模型：${escHtml(used)}${used !== sel ? `（${sw && sw.length ? sw.map((x) => `${escHtml(x.from)} 忙碌，已改用 ${escHtml(x.to)}`).join('；') : `選單為 ${escHtml(sel)}`}）` : ''}`
+            + `${opBudget ? `・本次呼叫 ${opBudget.used} 次` : ''}</span>`
+            + (stepLenient[step] ? '<span class="hint lenient">已改用寬鬆格式模式：Google 拒絕了這一步的回傳格式（schema），改成只要求 JSON，再由程式完整檢查格式。</span>' : '');
     };
     // Step 2 有改寫過的要求：使用者按「接受這個改寫」之前不能往下走
     function needsReinterpretAccept() {
@@ -1148,7 +1213,8 @@
         if (eStopTriggered) { toast('E-Stop 啟動中，AI 生成已停用。', 'err'); return; }
         const outId = OUT_IDS[step];
         if (step >= 3 && needsReinterpretAccept()) { toast('Step 2 有改寫過的要求：請先按「接受這個改寫」，或修改目標／場景後重新產生 Step 2。', 'err'); return; }
-        if (!(await confirmOverwrite([outId], `重新產生 Step ${step}`, '會用 Gemini 依目前的場景與目標重新產生這一步；成功並通過格式檢查後才會寫入，失敗時保留目前內容。'))) return;
+        if (!(await confirmStepReplace(step, `重新產生 Step ${step}`, '會用 Gemini 依目前的場景與目標重新產生這一步；成功並通過格式檢查後才會寫入，失敗時保留目前內容。'))) return;
+        const resetAfter = downstreamWithContent(step).length > 0 || step < 4;
         const btn = document.querySelector(`#step${step} .btn-ai`);
         genBusy = true;
         if (btn) { btn.classList.add('loading'); btn.disabled = true; }
@@ -1158,15 +1224,18 @@
         const P = window.GDOPipe;
         const prevNote = stepNotes[step];
         stepNotes[step] = '';          // 新一次呼叫開始：清掉這一步舊的錯誤訊息
-        stepModel[step] = ''; usedNotes[step] = null;
+        stepModel[step] = ''; usedNotes[step] = null; stepLenient[step] = false;
+        opBudget = P ? P.newBudget() : null;   // v5.2.1：這次操作的總呼叫上限（含重試、換模型、寬鬆格式、修正輪）
         renderSrc();
         let slowTimer = null;
+        // 新結果寫入前一刻才重置下游（失敗時上游與下游都保持原樣）
+        const writeOut = (id, text) => { if (resetAfter) resetDownstream(step, `Step ${step} 已重新產生`); setField(id, text); };
         try {
             if (!P) throw new Error('模組尚未載入，請稍後再試');
             if (step === 1) {
                 const src = document.getElementById('sceneSrc').value;
                 if (src === 'builtin') {
-                    setField('outVlm', JSON.stringify({ builtin: true, note: '內建齒輪／軸場景（幾何與沙盒相同）', objects: window.GDOScene.BUILTIN_OBJECTS }, null, 2));
+                    writeOut('outVlm', JSON.stringify({ builtin: true, note: '內建齒輪／軸場景（幾何與沙盒相同）', objects: window.GDOScene.BUILTIN_OBJECTS }, null, 2));
                     setSrc(1, 'builtin');
                 } else {
                     let image;
@@ -1183,7 +1252,7 @@
                     slowTimer = setTimeout(() => setAiStatus(1, aiStatusBase, '已等待超過 30 秒：影像較大或服務較慢，請稍候'), window.__gdoSlowMs || 30000);
                     const sec = Number(document.getElementById('step1Timeout').value);
                     const v = await P.runStep1(aiOpts(1, { image: { mimeType: image.mimeType, data: image.data }, ...(sec >= 10 && !window.__gdoAiTimeoutMs ? { timeoutMs: sec * 1000 } : {}) }));
-                    setField('outVlm', JSON.stringify(v, null, 2));
+                    writeOut('outVlm', JSON.stringify(v, null, 2));
                     setSrc(1, 'ai');
                     if (image.resized) stepNotes[1] += `<span class="hint">影像${escHtml(image.resized)}。</span>`;
                 }
@@ -1194,7 +1263,7 @@
                 setAiStatus(2, '呼叫 Gemini 拆解目標…');
                 const r = await P.runStep2(aiOpts(2, { scene }));
                 if (r.needsAccept) r.understanding.reinterpretation_accepted = false;
-                setField('outUnderstanding', JSON.stringify(r.understanding, null, 2));
+                writeOut('outUnderstanding', JSON.stringify(r.understanding, null, 2));
                 stepNotes[2] += step2Accounting(r.understanding);
                 if (r.needsAccept) stepNotes[2] += reinterpretBox(r.understanding);
                 if (r.problems.length) stepNotes[2] += `<span class="hint">${r.problems.map(escHtml).join('<br>')}</span>`;
@@ -1209,11 +1278,12 @@
                 for (let round = 0; round <= P.MAX_CORRECTIONS; round++) {
                     setAiStatus(3, round ? `呼叫 Gemini 修正策略（第 ${round} 輪修正）…` : '呼叫 Gemini 規劃策略…');
                     let raw;
-                    try { raw = await P.callAI(aiOpts(3), { prompt: P.planPrompt(aiOpts(3).goal, scene, und, feedback), schema: P.PLAN_SCHEMA }); }
+                    let fmt = [];
+                    try { const r = await P.callStep(aiOpts(3), { prompt: P.planPrompt(aiOpts(3).goal, scene, und, feedback), schema: P.PLAN_SCHEMA, fixFormat: false }); raw = r.data; fmt = r.formatErrors; }
                     catch (e) { if (round && e.kind !== 'cancel') { rounds.push({ errors: [], failed: e.message }); renderFixLog(3, rounds); } throw e; }
                     const cp = P.cleanPlan(raw);
                     plan = cp.plan; removed = cp.removed;
-                    const errs = P.checkPlan(plan, und, scene);
+                    const errs = [...fmt.map((x) => '格式：' + x), ...P.checkPlan(plan, und, scene)];
                     rounds.push({ errors: errs, summary: planSummary(plan) });
                     renderFixLog(3, rounds);
                     if (!errs.length) break;
@@ -1221,7 +1291,7 @@
                     step3Used = round + 1;
                     feedback = errs.map((e) => '- ' + e).join('\n');
                 }
-                setField('outPlan', JSON.stringify(plan, null, 2));
+                writeOut('outPlan', JSON.stringify(plan, null, 2));
                 const last = rounds[rounds.length - 1];
                 stepNotes[3] = (removed.length ? `<span class="hint">已合併重複的策略步驟：${removed.map(escHtml).join('、')}</span>` : '')
                     + (last.errors.length ? `<span class="nf">修正 ${P.MAX_CORRECTIONS} 輪後策略仍與子目標不一致：${last.errors.map(escHtml).join('；')}。請手動編輯下方 JSON。</span>` : '') + modelNote(3);
@@ -1235,39 +1305,39 @@
                 for (let round = 0; round <= budget; round++) {
                     setAiStatus(4, round ? `呼叫 Gemini 修正行為樹（第 ${round} 輪修正）…` : '呼叫 Gemini 產生行為樹…');
                     let raw;
-                    try { raw = await P.callAI(aiOpts(4), { prompt: P.btPrompt(aiOpts(4).goal, scene, und, plan, feedback), schema: P.BT_SCHEMA }); }
+                    let fmt = [];
+                    try { const r = await P.callStep(aiOpts(4), { prompt: P.btPrompt(aiOpts(4).goal, scene, und, plan, feedback), schema: P.BT_SCHEMA, fixFormat: false }); raw = r.data; fmt = r.formatErrors; }
                     catch (e) { if (round && e.kind !== 'cancel') { rounds.push({ errors: [], failed: e.message }); renderFixLog(4, rounds); } throw e; }
                     bt = P.cleanBT(raw, scene);           // _scene 一律由程式附上，不採用模型回傳的版本
-                    errs = P.checkBT(bt, und, scene).errors;
+                    errs = [...new Set([...fmt.map((x) => '格式：' + x), ...P.checkBT(bt, und, scene).errors])];
                     rounds.push({ errors: errs, summary: btSummary(bt) });
                     renderFixLog(4, rounds);
                     if (!errs.length || round === budget) break;
-                    feedback = `上一版：${JSON.stringify(P.cleanBT(raw, null))}\n錯誤：\n` + errs.map((e) => '- ' + e).join('\n');
+                    feedback = `上一版：${JSON.stringify({ tasks: P.btTasks(raw) })}\n錯誤：\n` + errs.map((e) => '- ' + e).join('\n');
                 }
-                setField('outCandidate', JSON.stringify(bt, null, 2));
+                writeOut('outCandidate', JSON.stringify(bt, null, 2));
                 stepNotes[4] = (errs.length ? `<span class="nf">${rounds.length > 1 ? `修正 ${rounds.length - 1} 輪後` : ''}行為樹仍未通過程式檢查（${errs.length} 項，見下方修正紀錄）。可以手動編輯 JSON，或改用程式計算的建議值。</span>`
                     + (scene ? '<button class="btn-secondary" type="button" id="btnRebuild" onclick="rebuildFromHints()">改用程式計算的建議值重建行為樹</button>' : '') : '') + modelNote(4);
                 setSrc(4, 'gen');
                 markResultStale('已產生新的 BT');
             }
-            for (let m = step + 1; m <= 4; m++) if (document.getElementById(OUT_IDS[m]).value.trim() && stepSrc[m]) upstreamChanged[m] = true;
-            upstreamChanged[step] = false;
+            upstreamChanged[step] = false; upstreamReset[step] = false;
             renderSrc();
             validateAll();
             toast(`Step ${step} 完成。`, 'ok');
             setSys(`Step ${step} 完成`, 'ok');
         } catch (e) {
-            const msg = e && e.name === 'GeminiError' ? `${e.message}${e.hint ? '。' + e.hint : ''}` : (e && e.message) || String(e);
+            const msg = (e && e.name === 'GeminiError' ? `${e.message}${e.hint ? '。' + e.hint : ''}` : (e && e.message) || String(e)) + (opBudget && opBudget.used ? `（本次操作已呼叫 ${opBudget.used} 次）` : '');
             toast(`Step ${step}：${msg}`, e && e.kind === 'cancel' ? '' : 'err');
             setSys(e && e.kind === 'cancel' ? `Step ${step} 已取消` : `Step ${step} 失敗`, e && e.kind === 'cancel' ? '' : 'bad');
             // 失敗、取消都不動文字框；有上一次的結果時保留並標示
             const kept = document.getElementById(outId).value.trim();
-            stepNotes[step] = `<span class="nf">${escHtml(msg)}</span>` + (kept ? `<span class="hint">以下為上一次的結果（這次沒有寫入任何內容）。</span>${prevNote && /reint|btnRebuild/.test(prevNote) ? prevNote : ''}` : '');
+            stepNotes[step] = `<span class="nf">${escHtml(msg)}</span>` + (e && e.raw ? `<details class="raw-err"><summary>Google 回傳的原始訊息</summary><pre>${escHtml(e.raw)}</pre></details>` : '') + (kept ? `<span class="hint">以下為上一次的結果（這次沒有寫入任何內容）。</span>${prevNote && /reint|btnRebuild/.test(prevNote) ? prevNote : ''}` : '');
             renderSrc();
         } finally {
             clearTimeout(slowTimer);
             setAiStatus(step, '');
-            aiAbort = null; genBusy = false;
+            aiAbort = null; genBusy = false; opBudget = null;
             if (btn) { btn.classList.remove('loading'); btn.disabled = eStopTriggered; }
         }
     }
@@ -1341,7 +1411,7 @@
         });
         const end = () => { if (!mapDrag) return; mapDrag = null; document.getElementById('outVlm').dispatchEvent(new Event('input')); validateField('outVlm'); };
         cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-        document.getElementById('apiKey').addEventListener('input', renderAiButtons);
+        document.getElementById('apiKey').addEventListener('input', () => { renderAiButtons(); renderSrc(); });
         document.getElementById('semanticGoal').addEventListener('input', () => markDownstream(1));
     })();
 
@@ -1440,6 +1510,7 @@
     async function fillMinExample() {
         if (eStopTriggered) { toast('E-Stop 啟動中，無法載入範例。', 'err'); return; }
         if (!(await confirmOverwrite(['outCandidate'], '填入最小可通過範例'))) return;
+        resetGovAndResult('已填入最小可通過範例');
         setField('outCandidate', document.getElementById('btMinExample').textContent);
         setSrc(4, 'sample');
         markResultStale('已載入新的 BT');
@@ -1494,7 +1565,8 @@
         const gov = document.getElementById('outGov'); gov.innerText = '等待輸入...'; gov.className = '';
         document.getElementById('btnCont5').style.display = 'none';
         document.getElementById('btnFailView').style.display = 'none';
-        markResultStale('管線已重置');
+        [2, 3, 4].forEach((n) => { upstreamReset[n] = false; });
+        clearSandboxResult('管線已重置');
         validateAll(); renderStepper();
     }
     async function fetchDemo(name) {
@@ -1550,6 +1622,7 @@
             const bt = await fetchDemo(name);
             const d = bt._demo || {};
             const clean = Object.fromEntries(Object.entries(bt).filter(([k]) => k !== '_demo'));
+            resetGovAndResult('已載入展示檔');
             setField('outCandidate', JSON.stringify(clean, null, 2));
             demoCaseText = document.getElementById('outCandidate').value;
             setSrc(4, 'sample');
