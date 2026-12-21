@@ -1,5 +1,34 @@
 # 更新紀錄 / Changelog
 
+## v5.2.2（2026-12-21）— 依第四輪線上實測回饋修正
+
+### 目標誤判達成
+- 原因：Step 2 的模型把「放到托盤」寫成 `target_placed`（並在 place 填托盤），程式照單全收；`target_placed` 只看放置座標與指令值的誤差，物件落在托盤外的桌面上仍判為達成。同時模型把「不要碰」拆成「不得碰觸」＋「不得移動」並有重複，所以出現 9 條子目標。預檢也沒有檢查放置點是否在目的地範圍內。
+- 自訂場景中 `target_placed` 帶有目的地時，程式改成「放進容器」（托盤）或「放在上面」（方塊），其他目的地列為無法檢查。
+- 「放進容器」「放在上面」一律以沙盒結束時物件的**實際最終位置**判定：包圍盒中心在托盤內側／方塊頂面範圍內，且底部停在底板／頂面上；不用指令座標代替。
+- 程式端合併重複或拆開的子目標：完全相同的、同一物件已有放進／放在上面時的 `target_placed`、同一物件的「不得碰觸」與「不得移動」（合成一條，兩項都檢查）；合併後要求對應的子目標編號一併更新，並在 Step 2 說明列出。
+- 模擬前預檢新增：子目標指定了目的地時，放置點不在目的地可放置範圍內 → 錯誤（主程式 Step 5、Step 4 即時預檢、沙盒內預檢都適用）。
+
+### 展示檔載錯
+- 原因：① 的沙盒分頁還在執行時改載入 ②、③，① 跑完後把 PASS 回傳到主頁，蓋掉 ②、③ 已清空的結果。
+- 每次開沙盒都帶交接編號；載入新 BT、重新預檢、重置後，之前開的沙盒分頁回傳的結果一律不採用，並提示「已忽略舊沙盒分頁回傳的結果」。
+
+### 按鈕與流程
+- 任何一步呼叫進行中：該步與下游的「確認並進入下一步」、預檢、重新預檢、開沙盒按鈕停用，函式本身也會擋下；載入展示檔與展示模式也要等呼叫結束。
+- E-Stop 啟動時：「確認並進入下一步」「確認並提交預檢」「重新預檢」「Step 4 開啟沙盒預覽」也停用，函式本身也擋。
+- 自動換模型後，模型下拉選單改成實際可用的模型；重試用完仍忙碌的模型在頁面開著期間記住 10 分鐘，下一步先用其他模型（手動選回該模型就清掉紀錄）。等待重試時顯示倒數。
+- 左側欄的上一輪沙盒結果在新一輪開始、預檢失敗時標為「已過時」，載入展示檔時清掉，與區塊 3 一致。
+- 沙盒的「匯出 JSON」：主程式嵌在其他網站頁面中時，附上「若沒有出現下載，請在新分頁開啟完整頁面」的說明與連結。
+
+### 未變更
+- 送往 Gemini 的提示詞與回傳格式（schema）沒有改。
+
+## v5.2.2 (2026-12-21) — Fixes from the fourth round of online testing (English summary)
+- Goal falsely reported as met: Step 2 sometimes wrote "put it in the tray" as `target_placed`, which only compared the drop coordinates with the command, so an object resting on the table outside the tray still counted as met. In custom scenes `target_placed` with a destination is now converted to placed-in (tray) or placed-on (box); placed-in/placed-on are judged from the object's actual final resting position (inside the area and resting on the floor/top). Duplicate or split sub-goals are merged. The pre-simulation check now flags a drop point outside the required destination.
+- Wrong demo result: a sandbox tab still running demo ① could report PASS after demo ② or ③ was loaded. Results from sandbox tabs opened for an earlier round are now ignored.
+- While a step is generating, or while E-Stop is active, confirm, check and open-sandbox buttons are disabled and the functions themselves refuse to run. After an automatic model switch the model list follows the model that worked, a busy model is skipped for 10 minutes, and a countdown is shown while waiting to retry. The side panel marks or clears outdated sandbox results like section 3. Exporting the sandbox report from an embedded page shows a link to open the full page.
+- Prompts and response schemas are unchanged.
+
 ## v5.2.1（2026-12-21）— 緊急修正：Step 2 被 Gemini 以 HTTP 400 拒絕
 
 ### Step 2 回傳格式被拒（線上故障）

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com">
     <link rel="icon" href="data:,">
-    <title>GDO 試用版（Trial）v5.2.1 - WesmartAI™</title>
+    <title>GDO 試用版（Trial）v5.2.2 - WesmartAI™</title>
     <style>
         /* 與 3D 沙盒 (preview.css) 共用同一套色票、字體、圓角與按鈕樣式 */
         :root {
@@ -57,7 +57,7 @@
         .side-card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
         .side-card .row span { display: block; font-size: 10.5px; color: var(--dim); letter-spacing: .4px; margin-bottom: 2px; }
         .side-card .row b { font-weight: 600; font-size: 12.5px; }
-        .side-card .row b.ok { color: var(--green); } .side-card .row b.bad { color: var(--red); } .side-card .row b.warn { color: var(--yellow); }
+        .side-card .row b.ok { color: var(--green); } .side-card .row b.bad { color: var(--red); } .side-card .row b.warn { color: var(--yellow); } .side-card .row b.stale { color: var(--dim); font-weight: 500; }
         .mini-steps { display: flex; gap: 4px; margin-top: 4px; }
         .mini-steps i { flex: 1; height: 4px; border-radius: 2px; background: #1e2532; }
         .mini-steps i.done { background: var(--green); } .mini-steps i.active { background: var(--blue); box-shadow: 0 0 6px rgba(59,130,255,.6); }
@@ -310,7 +310,7 @@
         <div class="logo">GDO</div>
         <div><h1>WesmartAI™</h1><h2>可信智慧整合有限公司</h2></div>
     </div>
-    <h3><abbr title="GDO：本工具的產品名稱（見下方「名詞說明」）">GDO</abbr> 試用版（Trial）v5.2.1<span>口語目標 → 行為樹（<abbr title="BT（Behavior Tree，行為樹）：把機器人任務拆成節點與執行順序的樹狀結構">BT</abbr>）→ 模擬前預檢 → 3D 沙盒</span></h3>
+    <h3><abbr title="GDO：本工具的產品名稱（見下方「名詞說明」）">GDO</abbr> 試用版（Trial）v5.2.2<span>口語目標 → 行為樹（<abbr title="BT（Behavior Tree，行為樹）：把機器人任務拆成節點與執行順序的樹狀結構">BT</abbr>）→ 模擬前預檢 → 3D 沙盒</span></h3>
 
     <div class="side-card">
         <div class="row"><span>目前步驟</span><b id="sideStep">Step 1 · VLM 環境建模</b><div class="mini-steps" id="miniSteps"><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -385,7 +385,7 @@
             <div class="key-note" id="keyNote">Key 只存在此頁記憶體（重新整理即清除），只以 x-goog-api-key 標頭傳給 Google Gemini API。</div>
 
             <label>Gemini Model</label>
-            <select id="geminiModel" onchange="renderModelNote()">
+            <select id="geminiModel" onchange="renderModelNote(); if (window.GDOPipe) window.GDOPipe.clearBusy(this.value);">
                 <option value="gemini-3.8-flash" title="上一代 Flash 模型，用於軟體工程、自主代理與複雜的企業工作流程">gemini-3.8-flash</option>
                 <option value="gemini-3.6-flash" title="上一代 Flash 模型，在速度與多模態能力之間取得平衡，用於一般代理任務與日常工作">gemini-3.6-flash</option>
                 <option value="gemini-3.5-flash-lite" title="3.5 系列中速度最快、成本最低的模型，用於大量、高吞吐量的處理">gemini-3.5-flash-lite</option>
@@ -452,7 +452,7 @@
                             </div>
                             <div class="btn-group">
                                 <button class="btn-ai" onclick="runAiStep(1)">🤖 呼叫 AI 分析影像</button>
-                                <button class="btn-success" onclick="proceedToStep(2)">✅ 確認並進入 Step 2</button>
+                                <button id="btnConfirm1" class="btn-success" onclick="proceedToStep(2)">✅ 確認並進入 Step 2</button>
                                 <span class="ai-note" id="aiNote1">沒有 Gemini API Key 時載入內建範例；輸入自己的金鑰後，Step 1–4 會依你的照片與目標實際產生。</span>
                             </div>
                         </div>
@@ -471,7 +471,7 @@
                             <div class="goal-view" id="goalClausesView"></div>
                             <div class="btn-group">
                                 <button class="btn-ai" onclick="runAiStep(2)">📄 載入範例輸出</button>
-                                <button class="btn-success" onclick="proceedToStep(3)">✅ 確認並進入 Step 3</button>
+                                <button id="btnConfirm2" class="btn-success" onclick="proceedToStep(3)">✅ 確認並進入 Step 3</button>
                             </div>
                         </div>
                     </div>
@@ -489,7 +489,7 @@
                             <div class="json-err" id="outPlan_err"></div><div class="json-ok" id="outPlan_ok">✓ JSON 格式正確</div>
                             <div class="btn-group">
                                 <button class="btn-ai" onclick="runAiStep(3)">📄 載入範例輸出</button>
-                                <button class="btn-success" onclick="proceedToStep(4)">✅ 確認並進入 Step 4</button>
+                                <button id="btnConfirm3" class="btn-success" onclick="proceedToStep(4)">✅ 確認並進入 Step 4</button>
                             </div>
                         </div>
                     </div>
@@ -533,8 +533,8 @@
                             <div class="goal-view" id="goalTrace"></div>
                             <div class="btn-group">
                                 <button class="btn-ai" onclick="runAiStep(4)">📄 載入範例輸出</button>
-                                <button class="btn-secondary" onclick="openPreviewPage()">👁️ 開啟動態沙盒預覽</button>
-                                <button class="btn-success" onclick="proceedToStep(5)">✅ 確認並提交模擬前預檢 (Step 5)</button>
+                                <button id="btnPreview4" class="btn-secondary" onclick="openPreviewPage()">👁️ 開啟動態沙盒預覽</button>
+                                <button id="btnConfirm4" class="btn-success" onclick="proceedToStep(5)">✅ 確認並提交模擬前預檢 (Step 5)</button>
                             </div>
                         </div>
                     </div>
@@ -547,7 +547,7 @@
                         <div class="step-body">
                             <div id="outGov">等待輸入...</div>
                             <div class="btn-group">
-                                <button class="btn-warning" onclick="proceedToStep(5)">🔄 手動修改後重新預檢</button>
+                                <button id="btnRecheck" class="btn-warning" onclick="proceedToStep(5)">🔄 手動修改後重新預檢</button>
                                 <button id="btnCont5" class="btn-success" style="display:none;" onclick="openPreviewPage({ autoplay: true })">🚀 預檢通過，開啟 3D 沙盒驗證</button>
                                 <button id="btnFailView" class="btn-secondary" style="display:none;" onclick="openPreviewPage({ autoplay: true })">👁️ 仍要在沙盒觀察失敗經過</button>
                             </div>
@@ -604,7 +604,7 @@
     window.renderBtInsight = function (bt) {
         const tv = document.getElementById('btTreeView'), cv = document.getElementById('btCheckView');
         if (!bt) { tv.innerHTML = '<span class="bi-empty">貼上或生成 Candidate BT 後顯示</span>'; cv.innerHTML = '<span class="bi-empty">—</span>'; return; }
-        const chk = staticCheck(bt);
+        const chk = staticCheck(bt, { clauses: typeof precheckClauses === 'function' ? precheckClauses(bt) : [] });
         const rows = btTree(bt);
         let leafNo = 0;
         tv.innerHTML = rows.length ? rows.map((r) => {
@@ -698,14 +698,37 @@
         document.getElementById('sysState').innerText = '系統狀態: ⛔ E-Stop';
         const ps = document.getElementById('pipeSys'); ps.textContent = '⛔ E-Stop'; ps.dataset.state = 'bad';
         document.querySelectorAll(ESTOP_SEL).forEach(b => b.disabled = true);   // v5.2：一併停用展示、載入、開沙盒、所有 AI 按鈕
+        syncGateButtons();   // v5.2.2：確認、預檢、重新預檢、開沙盒預覽也停用（函式本身也會擋）
         cancelAi && cancelAi();
     }
     const ESTOP_SEL = '.btn-ai, #btnDemoMode, #demoScript, #demoCaseSel, #btnCont5, #btnFailView, #btnFillMin, #btnRebuild, #btnAcceptReint';
+    // v5.2.2：任何一步呼叫進行中（或 E-Stop 啟動中）時，該步與下游的「確認並進入下一步」、預檢、開沙盒按鈕都停用
+    function busyStep() {
+        for (let n = 1; n <= 4; n++) if (document.querySelector(`#step${n} .btn-ai.loading`)) return n;
+        return 0;
+    }
+    // 按鈕 → 會進到哪一步（確認 Step n＝進到 n+1；預檢＝5；開沙盒＝6，任何一步進行中都停用）
+    const GATE_BTNS = { btnConfirm1: 2, btnConfirm2: 3, btnConfirm3: 4, btnConfirm4: 5, btnRecheck: 5, btnPreview4: 6, btnCont5: 6, btnFailView: 6 };
+    function gateBlocked(target) {
+        if (eStopTriggered) return 'E-Stop 啟動中';
+        const b = busyStep();
+        return b && target > b ? `Step ${b} 正在產生中，請等它完成或按「取消」` : '';
+    }
+    function syncGateButtons() {
+        for (const [id, target] of Object.entries(GATE_BTNS)) {
+            const el = document.getElementById(id);
+            if (!el) continue;
+            const why = gateBlocked(target);
+            el.disabled = !!why;
+            if (why) el.title = why; else el.removeAttribute('title');
+        }
+    }
     function releaseEStop() {
         eStopTriggered = false;
         document.body.classList.remove('estopped');
         document.querySelectorAll(ESTOP_SEL).forEach(b => { if (!b.classList.contains('loading')) b.disabled = false; });
         if (demoRunning) document.getElementById('btnDemoMode').disabled = true;
+        syncGateButtons();
         setSys(sysCur.text, sysCur.cls);
         toast('E-Stop 已解除，管線可繼續操作。', 'ok');
     }
@@ -832,6 +855,9 @@
     // ---------- 區塊 3：沙盒結果卡片 ----------
     // 開始新一輪（重新預檢、載入新 BT、預檢未通過、重置、沙盒開始新的執行）時，上一輪結果標成「已過時」
     function markResultStale(reason) {
+        // v5.2.2：左側欄的上一輪結果一併標為已過時（與區塊 3 一致）
+        const sd = document.getElementById('sideSandbox');
+        if (sd && (sd.classList.contains('ok') || sd.classList.contains('bad'))) { sd.textContent = `上一輪：${sd.textContent}（已過時）`; sd.className = 'stale'; sd.title = reason || ''; }
         const p = document.getElementById('resultPanel');
         if (!document.querySelector('#sandboxResult .kpi b') || document.querySelector('#sandboxResult .verdict').textContent.startsWith('—')) return;
         p.classList.add('stale');
@@ -839,6 +865,7 @@
     }
     // v5.2.1：重跑上游、載入展示檔／範例、展示模式時，區塊 3 的舊結果直接清掉（不只標成過時）
     function clearSandboxResult(reason) {
+        invalidateSandboxes();
         document.getElementById('resultPanel').classList.remove('stale');
         const el = document.getElementById('sandboxResult');
         el.className = '';
@@ -871,18 +898,42 @@
         if (stale) markResultStale('這是先前開啟頁面時留下的結果');
         const s = document.getElementById('sideSandbox');
         s.textContent = `${r.verdict} · ${r.success}/${r.total} 成功 · 碰撞 ${r.collisions}${r.goal ? ` · ${gShort(r.goal)}` : ''}`;
-        s.className = pass ? 'ok' : 'bad';
+        s.className = pass ? 'ok' : 'bad'; s.removeAttribute('title');
+        if (stale) { s.textContent = `上一輪：${s.textContent}（已過時）`; s.className = 'stale'; }
     }
     function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
     // 沙盒分頁交接：以 window.open 取得的視窗參照搭配 postMessage 傳 BT、收結果（只接受同源且由本頁開啟的視窗），
     // 嵌在跨站 iframe 時（第三方儲存分割）也能運作；localStorage 保留作為備援（只存 BT 與沙盒結果摘要，不存 API Key）
-    const sandboxWins = new Map();   // 沙盒視窗 → 開啟時送出的 BT
+    // v5.2.2：每開一個沙盒分頁記下「第幾輪」（sandboxGen）；載入新 BT、重新預檢、重置時換下一輪，舊分頁回傳的結果一律不採用
+    //（修正：① 的沙盒還在跑時改載入 ②，① 跑完後把 PASS 蓋到主頁上）
+    const sandboxWins = new Map();   // 沙盒視窗 → { bt: 開啟時送出的 BT, gen: 開啟時的輪次 }
+    let sandboxGen = 0;
+    const liveHandoffs = new Set();  // 目前這一輪開出去的交接編號（localStorage 備援用）
+    function invalidateSandboxes() { sandboxGen++; liveHandoffs.clear(); }
+    let staleNoticeAt = 0;
+    function staleSandboxNotice() {
+        if (Date.now() - staleNoticeAt < 5000) return;
+        staleNoticeAt = Date.now();
+        toast('已忽略舊沙盒分頁回傳的結果：那個分頁是上一輪開的，與目前的 Step 4／預檢不同。請從 Step 5 重新開啟沙盒。', 'warn', 'stale-sb');
+    }
     window.addEventListener('message', e => {
         if (e.origin !== location.origin || !sandboxWins.has(e.source) || !e.data || typeof e.data !== 'object') return;
-        if (e.data.type === 'gdo-request-bt') e.source.postMessage({ type: 'gdo-bt', bt: sandboxWins.get(e.source) }, location.origin);
-        else if (e.data.type === 'gdo-sandbox-result' && e.data.result && typeof e.data.result === 'object') showSandboxResult(e.data.result);
+        const rec = sandboxWins.get(e.source);
+        if (e.data.type === 'gdo-request-bt') e.source.postMessage({ type: 'gdo-bt', bt: rec.bt }, location.origin);
+        else if (e.data.type === 'gdo-sandbox-result' && e.data.result && typeof e.data.result === 'object') {
+            if (rec.gen !== sandboxGen) { staleSandboxNotice(); return; }
+            showSandboxResult(e.data.result);
+        }
     });
-    window.addEventListener('storage', e => { if (e.key === 'gdo_sandbox_result' && e.newValue) { try { showSandboxResult(JSON.parse(e.newValue)); } catch {} } });
+    window.addEventListener('storage', e => {
+        if (e.key !== 'gdo_sandbox_result' || !e.newValue) return;
+        try {
+            const r = JSON.parse(e.newValue);
+            const open = [...sandboxWins.keys()].some((w) => !w.closed);
+            // 有交接編號：必須是這一輪開的；沒有編號（直接開啟的沙盒）：本頁沒有開著的沙盒分頁時才採用
+            if (r && (r.handoff ? liveHandoffs.has(r.handoff) : !open)) showSandboxResult(r);
+        } catch {}
+    });
     try { const r = JSON.parse(localStorage.getItem('gdo_sandbox_result') || 'null'); if (r && r.state !== 'running') { showSandboxResult(r, true); setSys('待機中', ''); } } catch {}
 
     // --- Gemini Native API Call ---
@@ -1059,6 +1110,7 @@
         if (!willCallAi && !(await confirmStepReplace(step, `載入 Step ${step} 範例輸出`, '範例為內建的齒輪／軸場景，不會依你的影像或目標產生。'))) return;
         const btn = document.querySelector(`#step${step} .btn-ai`);
         if (btn) { btn.classList.add('loading'); btn.disabled = true; }
+        syncGateButtons();
         if (stepState[step] === 'pending') setStep(step, 'active');
         setSys(`Step ${step} 進行中`, 'run');
         document.getElementById('demoTag').hidden = true;
@@ -1089,6 +1141,7 @@
             toast(`Step ${step} 執行失敗: ${e.message}`, 'err');
         } finally {
             if (btn) { btn.classList.remove('loading'); btn.disabled = eStopTriggered; }
+            syncGateButtons();
         }
     }
 
@@ -1105,10 +1158,18 @@
             autoSwitch: document.getElementById('autoModel').checked,
             goal: document.getElementById('semanticGoal').value.trim(), signal: aiAbort.signal, fetchImpl: countingFetch,
             timeoutMs: window.__gdoAiTimeoutMs || undefined, retryDelays: window.__gdoRetryDelays || undefined,
-            onStatus: (t) => setAiStatus(step, t), onUsed: (r) => { stepModel[step] = r.model; if (r.switched && r.switched.length) usedNotes[step] = r.switched; if (r.lenient) stepLenient[step] = true; },
+            onStatus: (t) => setAiStatus(step, t), onUsed: (r) => { stepModel[step] = r.model; if (r.switched && r.switched.length) usedNotes[step] = r.switched; if (r.lenient) stepLenient[step] = true; syncModelSelect(r.model); },
             budget: opBudget, step,
             ...extra,
         };
+    }
+    // v5.2.2：自動換模型後，下拉選單改成實際可用的模型（下一步就從這個模型開始，不再從忙碌的模型重試）
+    function syncModelSelect(model) {
+        const sel = document.getElementById('geminiModel');
+        if (!model || sel.value === model || ![...sel.options].some((o) => o.value === model)) return;
+        const from = sel.value;
+        sel.value = model; renderModelNote();
+        toast(`${from} 忙碌，已改用 ${model}；模型選單已改成 ${model}，下一步會從它開始。`, 'warn', 'model-sync');
     }
     const usedNotes = { 1: null, 2: null, 3: null, 4: null };
     const stepLenient = { 1: false, 2: false, 3: false, 4: false };   // v5.2.1：這一步這次是否改用寬鬆格式模式
@@ -1160,7 +1221,8 @@
     const modelNote = (step) => {
         const sel = document.getElementById('geminiModel').value, used = stepModel[step], sw = usedNotes[step];
         if (!used) return '';
-        return `<span class="model-used">實際使用模型：${escHtml(used)}${used !== sel ? `（${sw && sw.length ? sw.map((x) => `${escHtml(x.from)} 忙碌，已改用 ${escHtml(x.to)}`).join('；') : `選單為 ${escHtml(sel)}`}）` : ''}`
+        // v5.2.2：換模型後選單已同步成實際使用的模型，換模型原因仍照樣標示
+        return `<span class="model-used">實際使用模型：${escHtml(used)}${sw && sw.length ? `（${sw.map((x) => `${escHtml(x.from)} ${x.reason === '本次工作階段先前忙碌' ? '先前忙碌' : '忙碌'}，已改用 ${escHtml(x.to)}`).join('；')}）` : used !== sel ? `（選單為 ${escHtml(sel)}）` : ''}`
             + `${opBudget ? `・本次呼叫 ${opBudget.used} 次` : ''}</span>`
             + (stepLenient[step] ? '<span class="hint lenient">已改用寬鬆格式模式：Google 拒絕了這一步的回傳格式（schema），改成只要求 JSON，再由程式完整檢查格式。</span>' : '');
     };
@@ -1218,6 +1280,7 @@
         const btn = document.querySelector(`#step${step} .btn-ai`);
         genBusy = true;
         if (btn) { btn.classList.add('loading'); btn.disabled = true; }
+        syncGateButtons();
         if (stepState[step] === 'pending') setStep(step, 'active');
         document.getElementById('demoTag').hidden = true;
         aiAbort = new AbortController();
@@ -1339,6 +1402,7 @@
             setAiStatus(step, '');
             aiAbort = null; genBusy = false; opBudget = null;
             if (btn) { btn.classList.remove('loading'); btn.disabled = eStopTriggered; }
+            syncGateButtons();
         }
     }
 
@@ -1417,6 +1481,8 @@
 
     // --- Pipeline Progression (SSOT) ---
     function proceedToStep(targetStep) {
+        const blocked = gateBlocked(targetStep);
+        if (blocked) { toast(`${blocked}，無法${targetStep === 5 ? '執行模擬前預檢' : `進入 Step ${targetStep}`}。`, 'err'); return; }
         try {
             if(targetStep === 2) getEditorJson('outVlm');
             if(targetStep === 3) { getEditorJson('outUnderstanding'); if (needsReinterpretAccept()) throw new Error('Step 2 有改寫過的要求：請先按「接受這個改寫」，或修改目標／場景後重新產生 Step 2'); }
@@ -1425,12 +1491,14 @@
             if(targetStep === 5) {
                 document.querySelectorAll('#toastWrap .toast[data-group^="gov"]').forEach(t => t.remove());
                 markResultStale('已重新預檢');
+                invalidateSandboxes();   // v5.2.2：之前開的沙盒分頁屬於上一輪，結果不再帶回
                 govBtSample = isSampleBt();
                 const bt = getEditorJson('outCandidate');
                 if (!bt.Nodes) throw new Error("缺乏 Nodes 陣列");
                 // 接上 bt_check.js 靜態預檢：有任何「錯誤」→ 預檢未通過（逐條列出）；只有「警告」→ 預檢通過並以黃字列出
+                // v5.2.2：與沙盒同一份子目標（Step 2）一起檢查：放進容器／放在上面的放置點必須落在目的地範圍內
                 if (typeof window.GDOStaticCheck !== 'function') throw new Error('靜態預檢模組尚未載入，請稍後重試');
-                const chk = window.GDOStaticCheck(bt);
+                const chk = window.GDOStaticCheck(bt, { clauses: precheckClauses(bt) });
                 lastGovCheck = chk;
                 const errs = chk.items.filter((x) => x.level === 'err'), warns = chk.items.filter((x) => x.level === 'warn');
                 if (errs.length) { const e = new Error(`靜態預檢有 ${errs.length} 項錯誤`); e.check = chk; throw e; }
@@ -1486,8 +1554,15 @@
     function escHtml(x) { return String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
     let demoCaseText = '';   // 從「載入展示檔」填入的 BT 原文：沒有改過時不帶入 Step 2 的目標（避免沙盒顯示上一輪的目標）
+    // 預檢用的子目標：與帶到沙盒的相同（展示檔未改過時不帶入 Step 2 的目標）
+    function precheckClauses(bt) {
+        const fromCase = demoCaseText && document.getElementById('outCandidate').value === demoCaseText;
+        const gs = window.goalSpec && !fromCase ? window.goalSpec(bt) : null;
+        return gs ? gs.clauses : [];
+    }
     function openPreviewPage(opts) {
         if (eStopTriggered) { toast('E-Stop 啟動中，無法開啟沙盒。', 'err'); return false; }
+        { const why = gateBlocked(6); if (why) { toast(`${why}，無法開啟沙盒。`, 'err'); return false; } }
         try {
             const btJson = getEditorJson('outCandidate');
             const fromCase = demoCaseText && document.getElementById('outCandidate').value === demoCaseText;
@@ -1496,11 +1571,14 @@
             // _trial：沙盒用來顯示「範例任務」提示（不影響預檢與物理）
             btJson._trial = { sample_bt: isSampleBt() };
             const autoplay = !!(opts && opts.autoplay);
-            try { localStorage.setItem('gdo_candidate_bt', JSON.stringify(btJson)); } catch {}
             for (const w of sandboxWins.keys()) if (w.closed) sandboxWins.delete(w);
+            const handoff = 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            btJson._handoff = handoff;   // v5.2.2：交接編號；沙盒回傳結果時帶回，主程式只採用目前這一輪的
+            try { localStorage.setItem('gdo_candidate_bt', JSON.stringify(btJson)); } catch {}
             const w = window.open('preview.html' + (autoplay ? '?autoplay=1' : ''), '_blank');
             if (!w) { showPopupFallback(); return false; }
-            sandboxWins.set(w, btJson);
+            sandboxWins.set(w, { bt: btJson, gen: sandboxGen });
+            liveHandoffs.add(handoff);
             return true;
         } catch (e) {
             toast("開啟失敗：請確保 Step 4 有合法的 JSON 產出。" + e.message, 'err');
@@ -1577,6 +1655,7 @@
     async function runDemoMode(script = 'A') {
         if (eStopTriggered) { toast('E-Stop 啟動中，無法執行展示模式。', 'err'); return; }
         if (demoRunning) return;
+        if (busyStep()) { toast(`Step ${busyStep()} 正在產生中，請等它完成或按「取消」後再執行展示模式。`, 'err'); return; }
         const ALL = ['semanticGoal','constraints','customRules','originalBt','outVlm','outUnderstanding','outPlan','outCandidate'];
         const ok = await askConfirm({ title: `▶ 展示模式（劇本 ${script === 'B' ? 'B' : 'A'}）`, fields: userModified(ALL),
             note: '展示模式會以預製資料填入左側欄位與 Step 1–4（不呼叫 AI），自動預檢，<b>並會開啟 3D 沙盒分頁並自動播放</b>。', ok: '開始展示' });
@@ -1617,6 +1696,7 @@
         const sel = document.getElementById('demoCaseSel');
         if (!name) return;
         if (eStopTriggered) { toast('E-Stop 啟動中，無法載入展示檔。', 'err'); sel.value = ''; return; }
+        if (busyStep()) { toast(`Step ${busyStep()} 正在產生中，請等它完成或按「取消」後再載入展示檔。`, 'err'); sel.value = ''; return; }
         try {
             if (!(await confirmOverwrite(['outCandidate'], '載入展示檔', '展示檔會填入 Step 4 並自動預檢；預檢通過才會自動開啟 3D 沙盒。'))) return;
             const bt = await fetchDemo(name);

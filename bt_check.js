@@ -123,8 +123,10 @@ export function graspOffset(box, tcp, m) {
  * err  = 預檢未通過：Target 不存在、格式錯誤、抓取點不在物件內、夾爪下降時碰到料箱牆或其他物件、放置點超出範圍
  * warn = 預檢仍通過，但列出提醒：重複 Target、缺少 drop_xyz（用預設值）、放置點在料箱內、互相太近或放置後重疊
  */
-export function staticCheck(bt) {
+export function staticCheck(bt, opts = {}) {
   const env = checkScene(bt);
+  // v5.2.2：子目標指定的目的地（放進容器 placed_in／放在上面 placed_on）→ 該物件最後一次的放置點必須落在目的地的可放置範圍內
+  const dests = destinationsOf(opts && Array.isArray(opts.clauses) ? opts.clauses : bt && bt._goal && Array.isArray(bt._goal.clauses) ? bt._goal.clauses : null);
   const WALLS = env.walls, sceneMode = !!env.scene;
   const kindOf = (id) => (env.scene ? (env.scene.objects.find((o) => o.id === id) || {}).kind : null);
   const items = [];
@@ -143,6 +145,21 @@ export function staticCheck(bt) {
   const scene = Object.fromEntries(Object.entries(env.boxes).map(([k, b]) => [k, { lo: b.lo.slice(), hi: b.hi.slice(), moved: 0 }]));
   const seen = new Map();
   const drops = [];
+  // 目的地範圍：托盤取內側可放置區域、方塊取頂面（依推演後的場景）；c＝放開後物件中心的 x、z
+  function destCheck(k, id, c) {
+    const d = dests.get(id);
+    let a = null;
+    if (d.type === 'placed_in') a = env.containers[d.dest] || null;
+    else if (env.containers[d.dest]) a = env.containers[d.dest];
+    else if (kindOf(d.dest) === 'box' && scene[d.dest]) a = { lo: scene[d.dest].lo, hi: scene[d.dest].hi };
+    if (!a) return;
+    const inside = c[0] > a.lo[0] && c[0] < a.hi[0] && c[1] > a.lo[2] && c[1] < a.hi[2];
+    const r = (v) => (v * 100).toFixed(0);
+    if (inside) add('ok', k, '目的地', `任務 #${k}：${id} 的放置點在子目標指定的 ${d.dest} 範圍內`);
+    else add('err', k, '目的地', `任務 #${k}：${id} 的放置點 (x ${r(c[0])}, z ${r(c[1])}) cm 不在子目標指定的 ${d.dest} ${d.type === 'placed_in' ? '可放置區域' : '頂面'}內（x ${r(a.lo[0])}～${r(a.hi[0])}、z ${r(a.lo[2])}～${r(a.hi[2])} cm）→ 放開後會落在 ${d.dest} 外，請改 drop_xyz`);
+  }
+  const lastIdx = new Map();
+  nodes.forEach((n, i) => lastIdx.set(String(n.Target ?? ''), i));
   nodes.forEach((n, i) => {
     const k = i + 1;
     const id = String(n.Target ?? '');
@@ -194,6 +211,7 @@ export function staticCheck(bt) {
     else add('ok', k, '干涉', `任務 #${k} ${id}：夾爪下降路徑不碰其他物件（依目前推演場景）`);
 
     const dp = drop || [0.9, 0.15, 0];
+    if (!graspOK && sceneMode && dests.has(id) && lastIdx.get(id) === i) destCheck(k, id, [dp[0], dp[2]]);
     if (drop) {
       const inBin = drop[0] > BIN.lo[0] && drop[0] < BIN.hi[0] && drop[2] > BIN.lo[2] && drop[2] < BIN.hi[2];
       if (Math.abs(drop[0]) > 2 || Math.abs(drop[2]) > 2) add('err', k, '放置點', `任務 #${k}：drop_xyz 超出工作範圍 |x|,|z| ≤ 2`);
@@ -216,6 +234,7 @@ export function staticCheck(bt) {
         }
       }
       const cxz = [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2];
+      if (sceneMode && dests.has(id) && lastIdx.get(id) === i) destCheck(k, id, cxz);
       let floor = cxz[0] > BIN.lo[0] && cxz[0] < BIN.hi[0] && cxz[1] > BIN.lo[2] && cxz[1] < BIN.hi[2] ? 0.02 : 0;
       if (sceneMode) {
         // 放進托盤／容器：物件須完全落在可放置區域內，放開時物件底部要高於托盤壁頂（不擦撞托盤壁）
@@ -257,6 +276,18 @@ export function staticCheck(bt) {
     }
   });
   return finish(items, nodes.length);
+}
+
+/** 子目標 → { 物件 id → { type, dest } }（只取 placed_in、placed_on） */
+function destinationsOf(clauses) {
+  const m = new Map();
+  for (const c of Array.isArray(clauses) ? clauses : []) {
+    const ck = c && c.check;
+    if (!ck || !ck.target) continue;
+    if (ck.type === 'placed_in' && ck.container) m.set(ck.target, { type: 'placed_in', dest: ck.container });
+    else if (ck.type === 'placed_on' && ck.support) m.set(ck.target, { type: 'placed_on', dest: ck.support });
+  }
+  return m;
 }
 
 // ---------------------------------------------------------------- 程式計算的建議抓取點與放置點

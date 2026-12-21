@@ -1,4 +1,4 @@
-// GDO 試用版 v5.2.1：Gemini 呼叫（自動重試、自動換模型、schema 被拒時改用寬鬆格式、單次操作呼叫上限）、錯誤說明、各步驟輸出的程式檢查（不碰畫面）
+// GDO 試用版 v5.2.2：Gemini 呼叫（自動重試、自動換模型、schema 被拒時改用寬鬆格式、單次操作呼叫上限）、錯誤說明、各步驟輸出的程式檢查（不碰畫面）
 // 金鑰只由呼叫端傳入（取自頁面輸入欄），只放在 x-goog-api-key 標頭，只送往 generativelanguage.googleapis.com。
 
 import { normalizeScene, sceneFromDetections, BUILTIN_OBJECTS } from './scene.js';
@@ -107,14 +107,24 @@ export async function callGemini({ apiKey, model, prompt, image = null, schema =
 // 401／403／400、找不到模型、安全機制、格式錯誤不重試（找不到模型時允許換模型）。
 export const RETRY_DELAYS_MS = [2000, 5000, 10000];
 const RETRYABLE = new Set(['server', 'quota', 'timeout', 'network']);
-function waitMs(ms, signal) {
+function waitMs(ms, signal, onTick = null) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) return reject(mk('cancel'));
-    const t = setTimeout(() => { if (signal) signal.removeEventListener('abort', on); resolve(); }, ms);
-    const on = () => { clearTimeout(t); reject(mk('cancel')); };
+    const end = Date.now() + ms;
+    const iv = typeof onTick === 'function' ? setInterval(() => onTick(Math.max(0, end - Date.now())), 1000) : 0;
+    if (iv) onTick(ms);
+    const t = setTimeout(() => { clearInterval(iv); if (signal) signal.removeEventListener('abort', on); resolve(); }, ms);
+    const on = () => { clearTimeout(t); clearInterval(iv); reject(mk('cancel')); };
     if (signal) signal.addEventListener('abort', on, { once: true });
   });
 }
+// v5.2.2：本次工作階段（頁面開著期間）重試用完仍忙碌的模型，記住 10 分鐘；下一步先用其他模型，不再從忙碌的模型開始
+export const BUSY_MEMORY_MS = 10 * 60 * 1000;
+const busyUntil = new Map();
+export function busyModels(now = Date.now()) { return [...busyUntil].filter(([, t]) => t > now).map(([m]) => m); }
+/** 清除忙碌紀錄（不帶參數＝全部；使用者手動選了某個模型時清掉那一個） */
+export function clearBusy(model) { if (model) busyUntil.delete(model); else busyUntil.clear(); }
+
 /**
  * opts：callGemini 的參數，另加 models（模型清單，依序）、autoSwitch（預設 true）、onStatus(文字)、retryDelays、onModel(實際使用的模型)
  * 回傳 { data, model（實際使用的模型）, switched: [{ from, to, reason }], retries }
@@ -123,18 +133,25 @@ export async function callWithRetry(opts) {
   const list = Array.isArray(opts.models) && opts.models.length ? opts.models : [opts.model];
   const start = Math.max(0, list.indexOf(opts.model));
   const order = [opts.model, ...list.slice(start + 1), ...list.slice(0, start)].filter((m, i, a) => m && a.indexOf(m) === i);
-  const models = opts.autoSwitch === false ? [opts.model] : order;
+  const busy = new Set(busyModels());
+  const free = order.filter((m) => !busy.has(m));
+  const models = opts.autoSwitch === false ? [opts.model] : free.length ? [...free, ...order.filter((m) => busy.has(m))] : order;
   const delays = Array.isArray(opts.retryDelays) ? opts.retryDelays : RETRY_DELAYS_MS;
   const say = (t) => { if (typeof opts.onStatus === 'function') opts.onStatus(t); };
   const switched = [];
   let retries = 0, last = null, lenientUsed = false, schemaRejected = false;
   const memKey = (m) => `${m}|${opts.step || '?'}`;
+  if (models[0] !== opts.model) {
+    switched.push({ from: opts.model, to: models[0], reason: '本次工作階段先前忙碌' });
+    say(`${opts.model} 先前忙碌（${Math.round(BUSY_MEMORY_MS / 60000)} 分鐘內），先改用 ${models[0]}`);
+  }
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi];
     for (let attempt = 0; attempt <= delays.length; attempt++) {
       const lenient = !!opts.schema && schemaOff.has(memKey(model));
       try {
         const data = await callGemini({ ...opts, model, ...(lenient ? { schema: null, prompt: lenientPrompt(opts.prompt, opts.schema) } : {}) });
+        busyUntil.delete(model);
         return { data, model, switched, retries, lenient: lenient || lenientUsed, schemaRejected };
       } catch (e) {
         if (e instanceof GeminiError && e.kind === 'budget' && last) {   // 到上限：一併說明最後一次失敗的原因
@@ -154,10 +171,12 @@ export async function callWithRetry(opts) {
         if (!RETRYABLE.has(e.kind)) throw e;
         if (attempt === delays.length) break;
         retries++;
-        say(`服務忙碌（${e.message}），第 ${attempt + 1} 次重試…`);
-        await waitMs(delays[attempt] + Math.round(Math.random() * Math.min(500, delays[attempt] * 0.25)), opts.signal);
+        const wait = delays[attempt] + Math.round(Math.random() * Math.min(500, delays[attempt] * 0.25));
+        // v5.2.2：等待重試時顯示倒數
+        await waitMs(wait, opts.signal, (left) => say(`服務忙碌（${e.message}），${Math.ceil(left / 1000)} 秒後第 ${attempt + 1} 次重試…`));
       }
     }
+    if (last && RETRYABLE.has(last.kind)) busyUntil.set(model, Date.now() + BUSY_MEMORY_MS);   // 重試用完仍忙碌 → 記住
     if (mi + 1 < models.length) {
       switched.push({ from: model, to: models[mi + 1], reason: last ? last.message : '' });
       say(`${model} 忙碌，已改用 ${models[mi + 1]}`);
@@ -291,6 +310,8 @@ export function checkUnderstanding(u, scene, goal = '') {
   const modelNotFound = notFound.length > 0;
   const idMap = {};   // 模型給的子句 id → 程式重新編號後的 id
   let n = 0;
+  const cand = [];
+  const c2num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
   for (let c of (Array.isArray(u && u.goal_clauses) ? u.goal_clauses : []).slice(0, 10)) {
     c = clauseFromFlat(c);
     const label = S(c && c.clause, 40);
@@ -304,6 +325,13 @@ export function checkUnderstanding(u, scene, goal = '') {
       unverifiable.push({ text: S(c.clause, 80), reason: `引用了場景中沒有的 ${missing.join('、')}` });
       problems.push(`子句「${label}」引用了場景中沒有的 ${missing.join('、')}，列為無法檢查`); continue;
     }
+    // v5.2.2：自訂場景中「搬到某物件」寫成 target_placed（只看放置座標誤差）→ 依目的地種類改成放進容器／放在上面，判定改看最終位置
+    if (ck.type === 'target_placed' && scene && (ck.container || ck.support)) {
+      const dest = ck.container || ck.support; delete ck.container; delete ck.support;
+      if (trays.has(dest)) { ck.type = 'placed_in'; ck.container = dest; problems.push(`子句「${label}」要放到托盤 ${dest}，改為「放進容器」（placed_in），以最終位置判定`); }
+      else if (kindOf(dest) === 'box') { ck.type = 'placed_on'; ck.support = dest; problems.push(`子句「${label}」要放到方塊 ${dest}，改為「放在上面」（placed_on），以最終位置判定`); }
+      else { unverifiable.push({ text: S(c.clause, 80), reason: `${dest} 不是托盤或方塊，沙盒無法判定是否放到它那裡` }); problems.push(`子句「${label}」的目的地 ${dest} 不是托盤或方塊，列為無法檢查`); continue; }
+    }
     if (ck.type === 'placed_in' && !trays.has(ck.container)) {
       if (kindOf(ck.container) === 'box') { ck.type = 'placed_on'; ck.support = ck.container; delete ck.container; problems.push(`子句「${label}」的 ${ck.support} 是方塊，改為「放在上面」（placed_on）`); }
       else { unverifiable.push({ text: S(c.clause, 80), reason: `${ck.container} 不是托盤／容器，沙盒無法判定「放進去」` }); problems.push(`子句「${label}」的容器 ${ck.container} 不是托盤／容器，列為無法檢查`); continue; }
@@ -312,10 +340,39 @@ export function checkUnderstanding(u, scene, goal = '') {
     if (ck.type === 'placed_in' && !scene) { problems.push('內建場景沒有托盤，改用放置區'); ck.type = 'target_placed'; delete ck.container; }
     if (['placed_in', 'placed_on', 'target_placed'].includes(ck.type) && trays.has(ck.target)) { problems.push(`子句「${label}」要搬的是托盤，已略過`); continue; }
     if (['placed_in', 'placed_on', 'target_placed'].includes(ck.type) && !ck.target) { problems.push(`子句「${label}」缺少要搬的物件，已略過`); continue; }
-    n++;
-    if (c.id) idMap[String(c.id)] = `G${n}`;
-    out.goal_clauses.push({ id: `G${n}`, clause: S(c.clause, 80), intent: ck.type, maps_to: autoMapsTo(ck), check: ck });
+    cand.push({ mid: c.id, clause: S(c.clause, 80), ck });
   }
+  // v5.2.2：合併重複或把同一要求拆成多條的子目標（完全相同；同一物件已有放進／放在上面時的 target_placed；
+  // 同一物件同時有「不得碰觸」與「不得移動」→ 合成一條，兩項都檢查）
+  const keyOf = (ck) => JSON.stringify([ck.type, ck.target, ck.container, ck.support, ck.object, ck.before, ck.after, ck.seconds]);
+  const kept = [], alias = new Map(), merged = [];
+  const placedTargets = new Set(cand.filter((x) => ['placed_in', 'placed_on'].includes(x.ck.type)).map((x) => x.ck.target));
+  const touchObjs = new Set(cand.filter((x) => x.ck.type === 'not_touched').map((x) => x.ck.object));
+  const into = (x, k) => { alias.set(x, k); if (x.clause && !k.clause.includes(x.clause)) k.clause = S(`${k.clause}；${x.clause}`, 80); merged.push(x.clause || x.ck.type); };
+  for (const x of cand) {
+    const ck = x.ck;
+    let k = kept.find((y) => keyOf(y.ck) === keyOf(ck));
+    if (!k && ck.type === 'target_placed' && placedTargets.has(ck.target)) k = kept.find((y) => ['placed_in', 'placed_on'].includes(y.ck.type) && y.ck.target === ck.target) || null;
+    if (k) { into(x, k); continue; }
+    if (ck.type === 'target_placed' && placedTargets.has(ck.target)) { alias.set(x, null); continue; }   // 對應的放進／放在上面在後面，等一下再接
+    if (ck.type === 'not_moved' && touchObjs.has(ck.object)) { alias.set(x, null); continue; }
+    kept.push(x);
+  }
+  for (const x of cand) {
+    if (alias.get(x) !== null) continue;
+    const ck = x.ck;
+    const k = ck.type === 'not_moved' ? kept.find((y) => y.ck.type === 'not_touched' && y.ck.object === ck.object) : kept.find((y) => ['placed_in', 'placed_on'].includes(y.ck.type) && y.ck.target === ck.target);
+    if (!k) { kept.push(x); alias.delete(x); continue; }
+    if (ck.type === 'not_moved') { k.ck.also_not_moved = true; if (c2num(ck.tolerance_m)) k.ck.tolerance_m = c2num(ck.tolerance_m); }
+    into(x, k);
+  }
+  if (merged.length) problems.push(`已合併 ${merged.length} 條重複或拆開的子目標：${merged.map((t) => `「${S(t, 24)}」`).join('、')}`);
+  for (const x of kept) {
+    n++;
+    out.goal_clauses.push({ id: `G${n}`, clause: x.clause, intent: x.ck.type, maps_to: autoMapsTo(x.ck), check: x.ck });
+    x.gid = `G${n}`;
+  }
+  for (const x of cand) { const k = alias.has(x) ? alias.get(x) : x; if (x.mid && k && k.gid && !idMap[String(x.mid)]) idMap[String(x.mid)] = k.gid; }
   // 改寫：模型自己寫明的
   for (const x of Array.isArray(u && u.reinterpreted) ? u.reinterpreted : []) if (x && String(x.original || '').trim()) out.reinterpreted.push({ original: S(x.original, 80), changed_to: S(x.changed_to, 80), reason: S(x.reason, 160) });
   // 每一項要求的交代
@@ -326,7 +383,7 @@ export function checkUnderstanding(u, scene, goal = '') {
     if (item.handled_by === 'clause') {
       const cids = (Array.isArray(r.clause_ids) ? r.clause_ids : []).map((x) => idMap[String(x)]).filter(Boolean);
       if (!cids.length) { item.handled_by = 'unverifiable'; item.reason = '對應的子目標已被程式略過'; if (!unverifiable.some((v) => v.text === item.text)) unverifiable.push({ text: item.text, reason: item.reason }); }
-      else item.clause_ids = cids;
+      else item.clause_ids = [...new Set(cids)];
       // 「場景中找不到」的東西卻被做成子目標 → 視為改寫，需要使用者確認
       const nfHit = notFound.find((w) => w && item.text.includes(w));
       if (item.clause_ids && nfHit && !out.reinterpreted.some((x) => x.original === item.text)) out.reinterpreted.push({ original: item.text, changed_to: item.clause_ids.map((id) => out.goal_clauses.find((g) => g.id === id).clause).join('；'), reason: `場景中找不到「${nfHit}」，子目標改用其他物件代替` });
@@ -436,7 +493,7 @@ export function checkBT(bt, understanding, scene) {
   });
   for (const c of placeGoals(understanding)) if (!leaves.some((l) => l.Target === c.check.target)) errors.push(`子目標 ${c.id} 要放置 ${c.check.target}，行為樹中沒有這個 Target`);
   const withScene = scene ? { ...bt, _scene: scene } : bt;
-  const chk = staticCheck(withScene);
+  const chk = staticCheck(withScene, { clauses: (understanding && understanding.goal_clauses) || [] });
   for (const it of chk.items) if (it.level === 'err' && !errors.some((e) => e.includes(it.text))) errors.push(it.text);
   return { errors: [...new Set(errors)], check: chk };
 }

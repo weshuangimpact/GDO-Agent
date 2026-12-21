@@ -1,4 +1,4 @@
-// GDO 3D 動態沙盒（試用版 v5.2.1）— 幾何預覽與物理驗證
+// GDO 3D 動態沙盒（試用版 v5.2.2）— 幾何預覽與物理驗證
 // three 0.170 + cannon-es 0.20（皆由 vendor/ 在本機載入，不連外部 CDN）
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -420,10 +420,15 @@ function containerAt(x, z) {
 
 /** 目標判定用的場景狀態：每個物件目前位置、相對開始時的位移、容器範圍、名稱 */
 function goalCtx() {
-  const moved = {}, final = {}, labels = {};
+  const moved = {}, final = {}, labels = {}, bounds = {};
+  const bb = new THREE.Box3();
   for (const k in objects) {
     const p = refPos(objects[k], new THREE.Vector3());
     final[k] = [+p.x.toFixed(4), +p.y.toFixed(4), +p.z.toFixed(4)];
+    // v5.2.2：實際最終位置的世界座標包圍盒（放進容器／放在上面的判定用：中心 x、z 與底部高度）
+    objects[k].mesh.updateMatrixWorld(true);
+    bb.setFromObject(objects[k].mesh);
+    if (!bb.isEmpty()) bounds[k] = { lo: bb.min.toArray().map((v) => +v.toFixed(4)), hi: bb.max.toArray().map((v) => +v.toFixed(4)) };
     const i = initPos[k];
     if (i) moved[k] = +Math.hypot(p.x - i[0], p.y - i[1], p.z - i[2]).toFixed(4);
     if (objects[k].def.label) labels[k] = objects[k].def.label;
@@ -436,7 +441,7 @@ function goalCtx() {
   const nBad = tasks.filter((t) => ['miss', 'skip', 'offset'].includes(t.status)).length;
   const runFailed = nCol ? `碰撞 ${nCol} 次` : nBad ? `${nBad} 個任務未成功` : '';
   const unverifiable = goalSpec && Array.isArray(goalSpec.unverifiable) ? goalSpec.unverifiable : [];
-  return { moved, final, labels, containers: containerAreas, supports, runFailed, precheckFailed: !!(check && check.errors), unverifiable };
+  return { moved, final, bounds, labels, containers: containerAreas, supports, runFailed, precheckFailed: !!(check && check.errors), unverifiable };
 }
 
 function buildGripper() {
@@ -651,6 +656,8 @@ function readStoredBT() {
 }
 // 沙盒結果：postMessage 回傳給主程式（只送往同源），並寫入 localStorage 作為備援
 function publishResult(obj) {
+  // v5.2.2：帶上主程式開啟本分頁時給的交接編號（_handoff）；主程式只採用目前這一輪的結果
+  if (btData && typeof btData._handoff === 'string') obj = { ...obj, handoff: btData._handoff };
   try { localStorage.setItem('gdo_sandbox_result', JSON.stringify(obj)); } catch {}
   try { if (window.opener) window.opener.postMessage({ type: 'gdo-sandbox-result', result: obj }, location.origin); } catch {}
 }
@@ -989,7 +996,7 @@ async function finishRun() {
       collisions: t.collisions.map((c) => ({ ...c })),
       ...(t.container ? { container: t.container } : {}),
     })),
-    ...(sceneDef ? { scene: sceneDef, objects_final: ctx.final, objects_moved_m: ctx.moved } : {}),
+    ...(sceneDef ? { scene: sceneDef, objects_final: ctx.final, objects_bounds: ctx.bounds, objects_moved_m: ctx.moved } : {}),
     summary: { total: tasks.length, success, collisions, total_time_s: +totalTime.toFixed(2), verdict, ...(goalResult ? { goal: { met: goalResult.met, failed: goalResult.failed, unknown: goalResult.unknown, total: goalResult.total, all_met: goalResult.all_met, blocked: goalResult.blocked } } : {}) },
     goal: goalSpec ? goalSpec.goal || null : null,
     goal_clauses: clauses,
@@ -1524,7 +1531,7 @@ $('btnApply').addEventListener('click', () => {
     return;
   }
   if (!parsed || typeof parsed !== 'object') { $('btMsg').className = 'msg err'; $('btMsg').textContent = '格式錯誤：需為 JSON 物件。'; return; }
-  if (stripMeta(parsed) !== stripMeta(btData)) parsed._trial = { ...(parsed._trial || {}), sample_bt: false };   // 手動改過任務 → 不再是內建範例
+  if (stripMeta(parsed) !== stripMeta(btData)) { parsed._trial = { ...(parsed._trial || {}), sample_bt: false }; delete parsed._handoff; }   // 手動改過任務 → 不再是內建範例，也不是主程式交接的那一棵
   try { localStorage.setItem('gdo_candidate_bt', JSON.stringify(parsed)); } catch {}
   applyBT(parsed, '手動');
   if (!$('btMsg').classList.contains('warn')) $('btMsg').textContent = `已套用，共 ${tasks.length} 個任務。按「執行排程」開始。`;
@@ -1547,7 +1554,24 @@ $('btnExport').addEventListener('click', () => {
   a.download = `gdo-sandbox-report-${report.generated_at.replace(/[:.]/g, '-')}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showEmbedExportNote();
 });
+// v5.2.2：主程式嵌在別的網站裡（例如 Hugging Face Space 頁面）時，下載可能被外框的 iframe 設定擋下且沒有任何提示 → 一律附上說明與完整頁面連結
+function openerFramed() {
+  try { return !!window.opener && window.opener !== window.opener.top; } catch { return false; }
+}
+function showEmbedExportNote() {
+  if (!openerFramed() && window.self === window.top) return;
+  let el = document.getElementById('exportEmbedNote');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'exportEmbedNote';
+    el.className = 'msg warn';
+    $('btnExport').insertAdjacentElement('afterend', el);
+  }
+  const full = new URL('index.html', location.href).href;
+  el.innerHTML = `主程式嵌在其他網站的頁面中，瀏覽器可能不允許下載。若沒有出現下載，請<a href="${escapeHtml(full)}" target="_blank" rel="noopener">在新分頁開啟完整頁面</a>，重新執行後再匯出。`;
+}
 
 window.addEventListener('keydown', (e) => {
   const tag = (document.activeElement && document.activeElement.tagName) || '';
