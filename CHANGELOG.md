@@ -38,6 +38,7 @@
 - 執行結束後模擬時間（SIM t）停止，按鈕顯示「已結束（重新執行）」；SIM t 改為從本次排程開始起算。
 - 執行中或暫停中，驗證報告分頁顯示「執行中／已暫停（目前第 n／m 個任務）」。
 - 新增可展開的快捷鍵清單（預設收合）。
+- 主程式與沙盒分頁改以 `postMessage` 交接行為樹與結果（`localStorage` 保留為備援），頁面嵌在其他網站的頁框裡（例如 Hugging Face Space）也能把結果送回主程式；頁框不允許開新分頁時，頁面上方顯示「在新分頁開啟完整頁面」的連結。
 
 ### 版面
 - 提示訊息移到左下方，不再蓋住頁尾與右側操作按鈕；系統狀態同時顯示在管線標題列。
@@ -57,6 +58,7 @@ No new AI capability: Steps 2–4 are still built-in sample outputs; this releas
 - Candidate BT format guide with a minimal passing example; format-only fields are labeled; upload formats, 10 MB limit and thumbnails; JSON errors in Chinese with the original message in parentheses.
 - "Total schedule time" naming unified; outdated results are marked when a new round starts.
 - Sandbox: labels no longer overlap and are larger; SIM t stops after a run; live status in the report tab; collapsible shortcut list.
+- The main page and the sandbox tab now exchange the BT and results with `postMessage` (with `localStorage` as a fallback), so results still reach the main page when it is embedded in a frame on another site (such as a Hugging Face Space); if the frame cannot open new tabs, a link to open the full page in a new tab is shown.
 - Layout: toasts no longer cover the footer or action buttons; status shown next to the pipeline; result card moved under the configuration panel; usable on phone-width screens.
 
 ## v5.0（2026-12-20）

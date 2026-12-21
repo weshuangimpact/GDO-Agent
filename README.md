@@ -46,7 +46,7 @@ python -m http.server 8000
 - 呼叫時金鑰放在 HTTP 標頭 `x-goog-api-key`，**只送往 Google 的 `generativelanguage.googleapis.com`**，不會出現在網址上，也不會傳給 WesmartAI 或其他第三方。頁面的 Content-Security-Policy 只允許連線到本站與這個網域。
 - 只有 Step 1 會實際呼叫 Gemini（見上方「試用範圍」）；沒有金鑰或影像時，Step 1 會載入範例輸出並標示「預製範例・未呼叫 AI」。上傳的影像只在瀏覽器內處理，按 Step 1「呼叫 AI 分析影像」時才連同金鑰送往 Google。
 - 模型下拉選單提供 `gemini-3.8-flash`、`gemini-3.6-flash`、`gemini-3.5-flash-lite`（依 Google 官方模型清單，2026-12-20 查核）。
-- 瀏覽器的 `localStorage` 只用來在主程式與沙盒分頁之間傳遞行為樹（`gdo_candidate_bt`）和沙盒結果摘要（`gdo_sandbox_result`），不含金鑰。
+- 主程式與沙盒分頁之間以 `postMessage` 傳遞行為樹與沙盒結果摘要（只接受同一網站、由主程式開啟的分頁），所以嵌在其他網站的頁框裡也能運作；同時寫一份到瀏覽器的 `localStorage`（`gdo_candidate_bt`、`gdo_sandbox_result`）作為備援。兩者都不含金鑰。
 
 ### 操作步驟
 1. **系統配置**（左側）：輸入金鑰、選模型（選單下方有各模型的說明），可上傳場景影像（RGB：PNG／JPEG／WebP，≤ 10 MB，選檔後顯示縮圖），填寫語意目標（Goal）。JSON 欄位會即時檢查，格式錯誤時以中文說明並標出行列位置。試用版中「深度圖」「物理邊界限制」「自訂預檢規則」「原始行為樹」欄位只做格式檢查，不影響預檢結果；模擬前預檢使用 `bt_check.js` 內建的規則。
@@ -134,7 +134,7 @@ Do not open `index.html` directly from disk (`file://`): browsers block the ES m
 - The key is sent in the `x-goog-api-key` HTTP header **only to Google's `generativelanguage.googleapis.com`**. It never appears in a URL and is not sent to WesmartAI or any other third party. The page's Content-Security-Policy only allows connections to its own origin and that domain.
 - Only Step 1 calls Gemini (see "Trial scope" above). Without a key or an image, Step 1 loads sample output labeled "預製範例・未呼叫 AI". Uploaded images are processed only in the browser and are sent to Google together with the key only when you press "呼叫 AI 分析影像" (analyze image with AI) in Step 1.
 - The model list offers `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.5-flash-lite` (checked against Google's official model list on 2026-12-20).
-- The browser's `localStorage` is used only to pass the behavior tree (`gdo_candidate_bt`) and the sandbox result summary (`gdo_sandbox_result`) between the main page and the sandbox tab. It never holds the key.
+- The main page and the sandbox tab exchange the behavior tree and the sandbox result summary with `postMessage` (only with a tab of the same site that the main page opened), so this also works when the page is embedded in a frame on another site. A copy is also written to the browser's `localStorage` (`gdo_candidate_bt`, `gdo_sandbox_result`) as a fallback. Neither ever holds the key.
 
 ### Steps
 1. **Configuration** (left panel): enter the key, choose a model (a short description of each model is shown below the list), optionally upload a scene image (RGB: PNG/JPEG/WebP, up to 10 MB, with a thumbnail preview), and fill in the semantic goal. JSON fields are validated as you type; errors are explained in Chinese with the line and column, and the original browser message in parentheses. In the trial, the depth image, physical constraints, custom check rules and original BT fields are only format-checked and do not affect the check; the pre-simulation check uses the built-in rules in `bt_check.js`.

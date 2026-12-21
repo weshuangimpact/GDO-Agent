@@ -514,12 +514,35 @@ function showBtWarnings(warnings, okText) {
   }
 }
 
+// 與主程式交接：向開啟本分頁的主程式（window.opener）以 postMessage 要 BT，只接受同源、來自 opener 的回覆；
+// 主程式嵌在跨站 iframe 時兩邊的 localStorage 會被分割，所以 localStorage 只作備援
+function requestBTFromOpener(timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let op = null;
+    try { op = window.opener; if (op && op.location.origin !== location.origin) op = null; } catch { op = null; }   // 只與同源的 opener 交接
+    if (!op) { resolve(null); return; }
+    let done = false, tm = 0;
+    const finish = (v) => { if (done) return; done = true; clearTimeout(tm); window.removeEventListener('message', onMsg); resolve(v); };
+    const onMsg = (e) => {
+      if (e.origin !== location.origin || e.source !== op || !e.data || e.data.type !== 'gdo-bt') return;
+      finish(e.data.bt && typeof e.data.bt === 'object' ? e.data.bt : null);
+    };
+    window.addEventListener('message', onMsg);
+    tm = setTimeout(() => finish(null), timeoutMs);
+    try { op.postMessage({ type: 'gdo-request-bt' }, location.origin); } catch { finish(null); }
+  });
+}
+function readStoredBT() {
+  try { const raw = localStorage.getItem('gdo_candidate_bt'); return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+// 沙盒結果：postMessage 回傳給主程式（只送往同源），並寫入 localStorage 作為備援
+function publishResult(obj) {
+  try { localStorage.setItem('gdo_sandbox_result', JSON.stringify(obj)); } catch {}
+  try { if (window.opener) window.opener.postMessage({ type: 'gdo-sandbox-result', result: obj }, location.origin); } catch {}
+}
+
 async function loadInitialBT() {
-  let bt = null;
-  try {
-    const raw = localStorage.getItem('gdo_candidate_bt');
-    if (raw) bt = JSON.parse(raw);
-  } catch { bt = null; }
+  const bt = (await requestBTFromOpener()) || readStoredBT();
   return bt || { ...defaultBTData(), _trial: { sample_bt: true } };   // 直接開啟沙盒：內建預設範例
 }
 
@@ -783,7 +806,7 @@ async function runAll() {
   report = null;
   setMode('run');
   logEvent(`開始執行排程：${tasks.length} 個任務`);
-  try { localStorage.setItem('gdo_sandbox_result', JSON.stringify({ state: 'running', total: tasks.length, ts: Date.now() })); } catch {}
+  publishResult({ state: 'running', total: tasks.length, ts: Date.now() });
   try {
     for (let i = 0; i < tasks.length; i++) {
       curTask = i;
@@ -854,7 +877,7 @@ async function finishRun() {
   renderReplayBar();
   logEvent(`全部結束：${verdict}（成功 ${success}/${tasks.length}，碰撞 ${collisions}）`, verdict === 'PASS' ? 'ok' : 'hit');
   toast(verdict === 'PASS' ? `✔ 全部完成 — PASS` : `全部完成 — FAIL（成功 ${success}/${tasks.length}，碰撞 ${collisions}）`, verdict !== 'PASS');
-  try { localStorage.setItem('gdo_sandbox_result', JSON.stringify({ ...report.summary, ts: report.generated_at, bt_sha256: report.bt_sha256, sample_bt: !!(trialInfo && trialInfo.sample_bt) })); } catch {}
+  publishResult({ ...report.summary, ts: report.generated_at, bt_sha256: report.bt_sha256, sample_bt: !!(trialInfo && trialInfo.sample_bt) });
 }
 
 // ======================================================================
@@ -1357,8 +1380,7 @@ $('btnApply').addEventListener('click', () => {
   if (!$('btMsg').classList.contains('warn')) $('btMsg').textContent = `已套用，共 ${tasks.length} 個任務。按「執行排程」開始。`;
 });
 $('btnFromMain').addEventListener('click', async () => {
-  let bt = null;
-  { try { const r = localStorage.getItem('gdo_candidate_bt'); if (r) bt = JSON.parse(r); } catch {} }
+  const bt = (await requestBTFromOpener()) || readStoredBT();
   if (!bt) { $('btMsg').className = 'msg warn'; $('btMsg').textContent = '主程式尚未提供 Candidate BT。'; return; }
   applyBT(bt, '主程式');
 });

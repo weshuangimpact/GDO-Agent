@@ -141,6 +141,9 @@
         .site-foot { flex-shrink: 0; padding: 7px 18px; border-top: 1px solid var(--line); background: #0a0d12; color: var(--dim); font-size: 11.5px; text-align: center; }
         .site-foot a { color: var(--muted); }
 
+        .popup-fallback { display: none; position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 60; background: #3a2a10; color: #ffd27a; border: 1px solid #a8741c; border-radius: 6px; padding: 8px 14px; font-size: 13px; }
+        .popup-fallback.show { display: block; }
+        .popup-fallback a { color: #ffe9b0; font-weight: 600; }
         /* 試用範圍 / 連結 / 名詞說明 / 標示徽章 / 確認對話框 */
         /* 左側欄：展示按鈕與系統狀態之間的「關於 GDO」「連結」；高度不足時本區捲動，不擠掉展示按鈕與系統狀態 */
         .sidebar > *:not(.side-info) { flex-shrink: 0; }
@@ -518,6 +521,7 @@
     </div>
 </div>
 
+<div class="popup-fallback" id="popupFallback" role="alert">此頁嵌在不允許開新視窗的框架中，無法開啟 3D 沙盒。<a id="popupFallbackLink" href="./" target="_blank" rel="noopener">請在新分頁開啟完整頁面</a></div>
 <div class="toast-wrap" id="toastWrap"></div>
 <div id="demoTag" hidden>展示模式・AI 輸出為預製資料</div>
 
@@ -777,7 +781,14 @@
         s.className = pass ? 'ok' : 'bad';
     }
     function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-    // 沙盒分頁以 localStorage（只存 BT 與沙盒結果摘要，不存 API Key）回傳結果
+    // 沙盒分頁交接：以 window.open 取得的視窗參照搭配 postMessage 傳 BT、收結果（只接受同源且由本頁開啟的視窗），
+    // 嵌在跨站 iframe 時（第三方儲存分割）也能運作；localStorage 保留作為備援（只存 BT 與沙盒結果摘要，不存 API Key）
+    const sandboxWins = new Map();   // 沙盒視窗 → 開啟時送出的 BT
+    window.addEventListener('message', e => {
+        if (e.origin !== location.origin || !sandboxWins.has(e.source) || !e.data || typeof e.data !== 'object') return;
+        if (e.data.type === 'gdo-request-bt') e.source.postMessage({ type: 'gdo-bt', bt: sandboxWins.get(e.source) }, location.origin);
+        else if (e.data.type === 'gdo-sandbox-result' && e.data.result && typeof e.data.result === 'object') showSandboxResult(e.data.result);
+    });
     window.addEventListener('storage', e => { if (e.key === 'gdo_sandbox_result' && e.newValue) { try { showSandboxResult(JSON.parse(e.newValue)); } catch {} } });
     try { const r = JSON.parse(localStorage.getItem('gdo_sandbox_result') || 'null'); if (r && r.state !== 'running') { showSandboxResult(r, true); setSys('待機中', ''); } } catch {}
 
@@ -1009,8 +1020,11 @@
             // _trial：沙盒用來顯示「範例任務」提示（不影響預檢與物理）
             btJson._trial = { sample_bt: isSampleBt() };
             const autoplay = !!(opts && opts.autoplay);
-            localStorage.setItem('gdo_candidate_bt', JSON.stringify(btJson));
-            window.open('preview.html' + (autoplay ? '?autoplay=1' : ''), '_blank');
+            try { localStorage.setItem('gdo_candidate_bt', JSON.stringify(btJson)); } catch {}
+            for (const w of sandboxWins.keys()) if (w.closed) sandboxWins.delete(w);
+            const w = window.open('preview.html' + (autoplay ? '?autoplay=1' : ''), '_blank');
+            if (!w) { showPopupFallback(); return false; }
+            sandboxWins.set(w, btJson);
             return true;
         } catch (e) {
             toast("開啟失敗：請確保 Step 4 有合法的 JSON 產出。" + e.message, 'err');
@@ -1048,6 +1062,14 @@
         document.getElementById('modelNote').textContent = (o ? o.title : '') + '（說明改寫自 Google 官方模型頁）';
     }
     renderModelNote();
+    // 開不了新視窗：嵌在框架中時顯示「在新分頁開啟完整頁面」連結，否則提示允許彈出式視窗
+    function showPopupFallback() {
+        let framed = true;
+        try { framed = window.self !== window.top; } catch {}
+        if (!framed) { toast('瀏覽器擋下了新分頁：請允許此網站開啟彈出式視窗後再試一次。', 'err'); return; }
+        document.getElementById('popupFallbackLink').href = location.href;
+        document.getElementById('popupFallback').classList.add('show');
+    }
 
     // ---------- 展示模式 / 展示檔 ----------
     let demoRunning = false;
@@ -1102,8 +1124,7 @@
             }
             if (govResult !== 'PASSED') throw new Error('模擬前預檢未通過，展示中止。');
             await sleep(400);
-            openPreviewPage({ autoplay: true });
-            toast('已開啟 3D 沙盒並自動播放；結果會回傳到第 3 區塊。', 'ok');
+            if (openPreviewPage({ autoplay: true })) toast('已開啟 3D 沙盒並自動播放；結果會回傳到第 3 區塊。', 'ok');
         } catch (e) {
             toast('展示模式中止：' + e.message, 'err');
         } finally {
