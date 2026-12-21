@@ -1,5 +1,31 @@
 # 更新紀錄 / Changelog
 
+## v5.2.1（2026-12-21）— 緊急修正：Step 2 被 Gemini 以 HTTP 400 拒絕
+
+### Step 2 回傳格式被拒（線上故障）
+- 原因：v5.2.0 的 Step 2 回傳格式（schema）新增逐條交代、無法檢查、改寫三個欄位，加上各層陣列的數量上限，超過 Gemini 結構化輸出對 schema 複雜度的限制，三個模型都回 HTTP 400「too many states for serving」。已用真實呼叫重現並確認。
+- 四個步驟的 schema 都精簡：只留結構與必要的選項（enum）；拿掉數量上限、數值範圍、型別聯集與描述文字，所有欄位都列為必填（用不到填 "" 或 []）。數量上限、數值範圍、物件 id 是否存在、欄位之間的關係改由程式檢查。Step 2 的子目標改成扁平寫法（同一組欄位），Step 4 改成只回傳任務清單、由程式組成行為樹。
+- 後備路徑：任何一步（含自動修正）被 Google 以 schema 為由拒絕時，同一次操作內自動改用「寬鬆格式模式」（只要求 JSON、格式寫在提示詞裡、由程式完整檢查），畫面標示「已改用寬鬆格式模式」；這個模型的這一步在頁面開著的期間之後都直接用寬鬆格式。寬鬆格式的輸出不合格式時，Step 1、2 自動多呼叫一次修正，Step 3、4 走原本的自動修正輪。
+- 其他 HTTP 400（金鑰無效、請求格式錯誤）照舊不重試、不換模型，顯示中文說明，並可展開「Google 回傳的原始訊息」。
+
+### 呼叫次數上限
+- 按一次按鈕（一次操作）最多呼叫 Gemini 8 次，重試、換模型、寬鬆格式、格式修正與自動修正輪全部算在內；到上限就停，顯示已呼叫次數與最後一次的錯誤。各步驟標示這次實際呼叫的次數。
+
+### 流程狀態
+- 已輸入金鑰時，任何地方都不再顯示「沒有 Gemini API Key」：說明文字改為每次重繪時判斷有沒有金鑰（原本依「這一步的內容來自範例」就固定顯示沒有金鑰）。
+- 重新產生上游步驟（或沒有金鑰時重新載入範例）而下游已有內容時，先確認；新結果寫入時清掉下游各步驟的內容、確認狀態、修正紀錄，以及 Step 5 預檢與區塊 3 的沙盒結果，標示「上游已變更，需重新產生」。呼叫失敗時上下游都保持原樣。
+- 載入展示檔、填入最小範例、展示模式：覆寫前確認的規則不變，並清掉 Step 5 預檢與區塊 3 的舊結果。
+
+### 驗證
+- 以真實金鑰實際呼叫：三個模型 × Step 1–4 的結構化模式與寬鬆格式模式全部成功（含一次修正呼叫）；藍色圓柱體情境完整跑到沙盒、托盤蓋子情境的改寫確認與無法檢查都已確認。
+
+## v5.2.1 (2026-12-21) — Hotfix: Step 2 rejected by Gemini with HTTP 400 (English summary)
+- Cause: the v5.2.0 Step 2 response schema (three new fields plus nested array length limits) exceeded Gemini's structured-output complexity limit ("too many states for serving") on all three models. Reproduced and confirmed with real calls.
+- All four step schemas were simplified to structure plus required enums; length limits, numeric bounds, type unions and descriptions were removed and are now validated by the page. Step 2 clauses use a flat shape; Step 4 returns a flat task list and the page builds the tree.
+- Fallback: when Google rejects a step's schema, the same operation switches to a lenient-format mode (JSON only, format in the prompt, fully validated by the page), remembered per model and step for the page session. Other HTTP 400 errors are not retried and do not switch models; Google's original message can be expanded.
+- At most 8 Gemini calls per button press (retries, model switches, lenient mode, format fixes and correction rounds included).
+- No more "no Gemini API Key" text while a key is entered. Regenerating an upstream step asks first and then clears downstream steps, Step 5 and the sandbox result card; loading a demo file, the minimal example or demo mode also clears the old sandbox result.
+
 ## v5.2.0（2026-12-21）— 依第二輪試用回饋調整
 
 ### 呼叫穩定性

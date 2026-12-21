@@ -1,4 +1,4 @@
-// GDO 3D 動態沙盒（試用版 v5.2.0）— 幾何預覽與物理驗證
+// GDO 3D 動態沙盒（試用版 v5.2.1）— 幾何預覽與物理驗證
 // three 0.170 + cannon-es 0.20（皆由 vendor/ 在本機載入，不連外部 CDN）
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
