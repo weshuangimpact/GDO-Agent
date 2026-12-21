@@ -83,7 +83,7 @@ export async function callGemini({ apiKey, model, prompt, image = null, schema =
 
 // ---------------------------------------------------------------- 自動重試與自動換模型
 // 503／429／529（含其他 5xx）、逾時、網路錯誤：同一模型最多重試 3 次（約 2、5、10 秒，加少量隨機）；
-// 仍失敗才拋出錯誤。
+// 仍失敗且允許自動換模型 → 依模型清單順序改用下一個模型再試一輪（同一把金鑰）；全部失敗才拋出錯誤。
 // 401／403／400、找不到模型、安全機制、格式錯誤不重試（找不到模型時允許換模型）。
 export const RETRY_DELAYS_MS = [2000, 5000, 10000];
 const RETRYABLE = new Set(['server', 'quota', 'timeout', 'network']);
@@ -103,8 +103,7 @@ export async function callWithRetry(opts) {
   const list = Array.isArray(opts.models) && opts.models.length ? opts.models : [opts.model];
   const start = Math.max(0, list.indexOf(opts.model));
   const order = [opts.model, ...list.slice(start + 1), ...list.slice(0, start)].filter((m, i, a) => m && a.indexOf(m) === i);
-  const models = [opts.model];
-  void order;
+  const models = opts.autoSwitch === false ? [opts.model] : order;
   const delays = Array.isArray(opts.retryDelays) ? opts.retryDelays : RETRY_DELAYS_MS;
   const say = (t) => { if (typeof opts.onStatus === 'function') opts.onStatus(t); };
   const switched = [];
@@ -134,7 +133,7 @@ export async function callWithRetry(opts) {
   }
   const tried = models.join('、');
   const err = new GeminiError(last ? last.kind : 'server', `${last ? last.message : '呼叫失敗'}（${retries ? '已重試，' : ''}試過的模型：${tried}）`,
-    '請稍後再試，或改選其他模型。');
+    opts.autoSwitch === false ? '可開啟「自動換模型」，或改選其他模型、稍後再試。' : '所有模型都暫時無法使用，請稍後再試。');
   throw err;
 }
 const call = async (opts, extra) => { const r = await callWithRetry({ ...opts, ...extra }); if (typeof opts.onUsed === 'function') opts.onUsed(r); return r.data; };
