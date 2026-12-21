@@ -668,7 +668,7 @@ function onBeginContact(e) {
     if (other === tgt) return;
     self = gripperBody;
     counted = true;
-  } else if (tgt && (a === tgt || b === tgt) && (curPhase === 3 || curPhase === 4)) {
+  } else if (tgt && (a === tgt || b === tgt) && (curPhase === 3 || curPhase === 4 || (sceneDef && curPhase === 5 && !((a === tgt ? b : a).gdoName in containerAreas)))) {   // 依場景時，放置下降中搬運物件撞到其他物件也算碰撞
     other = a === tgt ? b : a;
     if (other.gdoName === 'ground' || other.gdoName === 'bin_floor' || other.gdoName === 'table') return;
     self = tgt;
@@ -1143,7 +1143,7 @@ function stateText() {
   const n = tasks.length;
   if (mode === 'idle') return 'IDLE · 就緒';
   if (mode === 'done' && replay) return `⏪ 回放 ${replay.t.toFixed(2)} s · ${report ? report.summary.verdict : ''}`;
-  if (mode === 'done') return report ? `${report.summary.verdict} · 成功 ${report.summary.success}/${report.summary.total}` : 'DONE';
+  if (mode === 'done') return report ? `${report.summary.verdict} · 成功 ${report.summary.success}/${report.summary.total}${report.goal_result ? ` · 目標 ${report.goal_result.met}/${report.goal_result.total}` : ''}` : 'DONE';
   const t = tasks[curTask];
   const ph = curPhase >= 0 ? PHASES[curPhase] : '回原點';
   const head = t ? `[${curTask + 1}/${n}] ${ph} ${t.target}` : `${ph}`;
@@ -1155,7 +1155,7 @@ function updateStateChip() {
   let cls = '';
   if (mode === 'run') cls = 'run';
   else if (mode === 'pause') cls = 'pause';
-  else if (mode === 'done') cls = report && report.summary.verdict === 'PASS' ? 'ok' : 'bad';
+  else if (mode === 'done') cls = report && report.summary.verdict === 'PASS' && (!report.goal_result || report.goal_result.met === report.goal_result.total) ? 'ok' : 'bad';
   chip.className = 'state-chip ' + cls;
   $('stateText').textContent = stateText();
   if (!report) renderReport();
@@ -1198,7 +1198,10 @@ function renderReport() {
     ? `<div class="vgoal ${gr.met === gr.total ? 'ok' : 'bad'}"><div class="vgh">目標達成對照 ${gr.met}/${gr.total} ${gr.met === gr.total ? '✔' : '✘'}</div>${report.goal ? `<div class="vgt">「${escapeHtml(report.goal)}」</div>` : ''}${gr.items.map((x) => `<div class="vg ${x.status}"><i>${ICON[x.status]}</i><span><b>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</b><small>${escapeHtml(x.evidence)}</small></span></div>`).join('')}</div>`
     : report.goal ? `<div class="vgoal none"><div class="vgh">目標未拆解，無法對照</div><div class="vgt">「${escapeHtml(report.goal)}」</div></div>` : '';
   const trialLine = report.trial_note ? `<div class="vtrial">${escapeHtml(report.trial_note)}</div>` : '';
-  box.innerHTML = `${s.verdict}<small>成功 ${s.success}/${s.total} · 碰撞 ${s.collisions} · 排程總時間 ${s.total_time_s} s</small>${trialLine}${goalBlock}<div class="vtasks">${lines}</div>${scLine}`;
+  const goalAll = gr && gr.met === gr.total;
+  const goalLine = gr ? `<div class="vgline ${goalAll ? 'ok' : 'bad'}">目標 ${gr.met}/${gr.total} 達成${goalAll ? '' : '（未全部達成）'}<small>「行為樹 PASS／FAIL」表示行為樹能否執行；「目標」表示有沒有完成使用者的目標</small></div>` : '';
+  const simNote = report.scene ? '<div class="vtrial">沙盒以簡化形狀與單張照片估計的位置進行，結果僅供評估行為樹的可行性，不代表實機結果。</div>' : '';
+  box.innerHTML = `${gr ? '行為樹 ' : ''}${s.verdict}<small>成功 ${s.success}/${s.total} · 碰撞 ${s.collisions} · 排程總時間 ${s.total_time_s} s</small>${goalLine}${trialLine}${simNote}${goalBlock}<div class="vtasks">${lines}</div>${scLine}`;
   badge.className = 'badge ' + (pass ? 'pass' : 'fail');
   badge.textContent = s.verdict;
   $('reportPre').textContent = JSON.stringify(report, null, 2);
@@ -1475,6 +1478,7 @@ function renderTrialStrip() {
   const lines = [];
   if (check && check.errors) lines.push('<span class="fail">此 BT 未通過模擬前預檢，以下為失敗示範。</span>');
   if (trialInfo && trialInfo.sample_bt) lines.push(escapeHtml(TRIAL_NOTE));
+  if (sceneDef) lines.push('沙盒以簡化形狀與單張照片估計的位置進行，結果僅供評估行為樹的可行性，不代表實機結果。');
   el.innerHTML = lines.map((l) => `<span>${l}</span>`).join('');
   el.hidden = !lines.length;
 }

@@ -213,3 +213,8 @@ button.primary:hover { background: linear-gradient(180deg, #5594ff, #2a6be6); }
   .overlay.br.legend { display: none; }
   .panel { width: 100% !important; max-width: none !important; }
 }
+
+/* v5.1：行為樹結果與目標達成分開顯示 */
+.verdict .vgline { font-size: 14px; font-weight: 600; margin: 6px 0 2px; }
+.verdict .vgline.ok { color: var(--green, #3ddc84); } .verdict .vgline.bad { color: var(--red, #ff5d6c); }
+.verdict .vgline small { display: block; font-weight: 400; font-size: 11.5px; color: #8b96a8; }
