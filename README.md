@@ -1,4 +1,4 @@
-# GDO 試用版（Trial）v5.0.1
+# GDO 試用版（Trial）v5.1.0
 
 **WesmartAI™ · 可信智慧整合有限公司**
 
@@ -11,7 +11,7 @@
 ## 繁體中文
 
 ### 這是什麼
-GDO 用 AI 輔助產生機器人取放任務的行為樹（Behavior Tree，BT）。你用一句話描述目標，系統協助拆解目標、產生行為樹，先做模擬前預檢，再在瀏覽器的 3D 物理沙盒裡預覽能不能執行。目前版本 Step 1 可用自己的金鑰做影像辨識，Step 2–4 為內建範例。整個程式是一個靜態網頁，在你的瀏覽器裡執行。
+GDO 用 AI 輔助產生機器人取放任務的行為樹（Behavior Tree，BT）。你用一句話描述目標，系統協助拆解目標、產生行為樹，先做模擬前預檢，再在瀏覽器的 3D 物理沙盒裡預覽能不能執行。整個程式是一個靜態網頁，在你的瀏覽器裡執行。
 
 ### 可以往哪裡延伸
 - **Human-to-Sim**：人用口語訂出目標，不必手寫行為樹就能進入模擬。（本試用版展示的範圍）
@@ -22,7 +22,20 @@ GDO 用 AI 輔助產生機器人取放任務的行為樹（Behavior Tree，BT）
 
 口語目標 → 產生行為樹（BT）→ 模擬前預檢 → 3D 物理沙盒預覽
 
-**目前哪些步驟真的呼叫 AI**：只有 **Step 1（VLM 環境建模）** 會在你提供自己的 Gemini API Key 與一張 RGB 影像時，實際呼叫 Gemini 辨識影像。**Step 2–4 是內建的範例輸出**（齒輪／軸的取放場景），不會依你的影像或目標產生；畫面上會標示「預製範例・未呼叫 AI」，你可以直接編輯這些 JSON。模擬前預檢與 3D 沙盒會實際執行你在 Step 4 的行為樹；用內建範例行為樹得到的 PASS 只代表範例任務成功，不代表完成了你輸入的目標。
+**輸入自己的 Gemini API Key 之後**：上傳一張桌面照片、寫一句目標 → **Step 1** 辨識照片中的物件，換算成場景（scene）→ **Step 2** 把目標拆成可檢查的子目標 → **Step 3** 排出策略 → **Step 4** 產生行為樹，程式檢查不通過時自動請模型修正（最多 2 輪）→ 模擬前預檢與 3D 沙盒用**同一個場景**驗證 → 結果逐條對照**你的目標**。手邊沒有照片時，可選「範例照片」（五個基本形狀物件）或「內建場景」（齒輪／軸，Step 1 不呼叫 AI）。
+
+**沒有金鑰也能看**：Step 1–4 載入內建範例（齒輪／軸場景），畫面標示「預製範例・未呼叫 AI」，可直接編輯 JSON 再做預檢；這時的 PASS 只代表範例任務成功，不代表完成了你輸入的目標。
+
+**限制**：
+- 物件位置與大小由**單張照片估計**，僅為示意；Step 1 下方的俯視小圖可拖曳調整，也可直接改 JSON。程式會把重疊、超出工作區或尺寸不合理的物件做最小調整，並列出調整內容。
+- 沙盒用**簡化形狀**：方塊、圓柱、圓錐、齒輪、軸、彈簧、托盤／容器（另有內建 T 組件）；照片中其他形狀會以最接近的一種代替。
+- 每跑一次 Step 1–4 約呼叫 Gemini **4 次**（Step 3、4 需要修正時最多再加 2 次；選「內建場景」時 Step 1 不呼叫）。畫面上方會顯示本次累計呼叫次數。**費用由你的金鑰負擔。**
+- **影像與目標文字會送往 Google**（Gemini API）做辨識與產生；提示詞全文在 [`prompts.js`](prompts.js)，目標文字以 `<user_goal>` 區隔、當成資料處理。
+- 「行為樹 PASS／FAIL」表示行為樹在沙盒中能否執行；「目標 n/m 達成」表示有沒有完成你的目標，兩者分開顯示。
+
+![範例照片＋目標：行為樹只搬藍色圓柱體到托盤，沙盒顯示五個物件，目標逐條對照 4/4](docs/04_photo_goal_result.png)
+
+**用範例照片試試**：輸入自己的 Gemini API Key → Step 1「場景來源」選「範例照片」→ 目標填「夾取中央藍色圓柱體，放到右側灰色托盤中，避開橘色錐體障礙物，不要碰到紅色長方塊與齒輪。」→ 依序按 Step 1–4 的 AI 按鈕並確認 → Step 5 預檢通過後開啟 3D 沙盒。
 
 **試用版的邊界**：僅供評估；**不連接實體機器人或外部模擬器**；沙盒為簡化物理，結果不代表實機表現。
 
@@ -44,13 +57,13 @@ python -m http.server 8000
 - 需要自備 Google AI Studio 的 Gemini API 金鑰（取得頁面：<https://aistudio.google.com/apikey>，主程式金鑰欄位旁也有「取得 API Key」連結），貼到主程式「Gemini API Key」欄位。
 - 金鑰**只存在這個分頁的記憶體**（輸入欄位）裡：不寫入 `localStorage`、cookie 或任何檔案，重新整理或關閉分頁就會清除。
 - 呼叫時金鑰放在 HTTP 標頭 `x-goog-api-key`，**只送往 Google 的 `generativelanguage.googleapis.com`**，不會出現在網址上，也不會傳給 WesmartAI 或其他第三方。頁面的 Content-Security-Policy 只允許連線到本站與這個網域。
-- 只有 Step 1 會實際呼叫 Gemini（見上方「試用範圍」）；沒有金鑰或影像時，Step 1 會載入範例輸出並標示「預製範例・未呼叫 AI」。上傳的影像只在瀏覽器內處理，按 Step 1「呼叫 AI 分析影像」時才連同金鑰送往 Google。
-- 模型下拉選單提供 `gemini-3.8-flash`、`gemini-3.6-flash`、`gemini-3.5-flash-lite`（依 Google 官方模型清單，2026-12-20 查核）。
+- 有金鑰時 Step 1–4 都會呼叫 Gemini（見上方「試用範圍」），要求以 JSON 結構化輸出；沒有金鑰時載入範例並標示「預製範例・未呼叫 AI」。上傳的影像只在瀏覽器內處理，按 Step 1「呼叫 AI 分析影像」時才連同金鑰送往 Google；目標文字在 Step 1–4 呼叫時送往 Google。
+- 模型下拉選單提供 `gemini-3.8-flash`、`gemini-3.6-flash`、`gemini-3.5-flash-lite`（依 Google 官方模型清單，2026-12-21 查核：三者皆為正式版，支援影像輸入與結構化輸出）。
 - 主程式與沙盒分頁之間以 `postMessage` 傳遞行為樹與沙盒結果摘要（只接受同一網站、由主程式開啟的分頁），所以嵌在其他網站的頁框裡也能運作；同時寫一份到瀏覽器的 `localStorage`（`gdo_candidate_bt`、`gdo_sandbox_result`）作為備援。兩者都不含金鑰。
 
 ### 操作步驟
 1. **系統配置**（左側）：輸入金鑰、選模型（選單下方有各模型的說明），可上傳場景影像（RGB：PNG／JPEG／WebP，≤ 10 MB，選檔後顯示縮圖），填寫語意目標（Goal）。JSON 欄位會即時檢查，格式錯誤時以中文說明並標出行列位置。試用版中「深度圖」「物理邊界限制」「自訂預檢規則」「原始行為樹」欄位只做格式檢查，不影響預檢結果；模擬前預檢使用 `bt_check.js` 內建的規則。
-2. **Step 1 VLM 環境建模** → **Step 2 語意與失效分析** → **Step 3 探索策略矩陣** → **Step 4 候選策略（Candidate BT）**：Step 1 按「🤖 呼叫 AI 分析影像」；Step 2–4 按「📄 載入範例輸出」，或直接貼上、修改 JSON，確認後進入下一步。每一步標題會標示來源：「預製範例・未呼叫 AI」「AI 實際辨識結果」或「已手動編輯」。Step 4 下方有可展開的「Candidate BT 格式說明」（必填欄位、座標單位與一個可一鍵填入的最小範例）。
+2. **Step 1 VLM 環境建模** → **Step 2 語意與失效分析** → **Step 3 探索策略矩陣** → **Step 4 候選策略（Candidate BT）**：Step 1 先選場景來源（上傳的照片、範例照片或內建場景），按「🤖 呼叫 AI 分析影像」；有金鑰時 Step 2–4 按「🤖 依場景與目標產生」，沒有金鑰時按「📄 載入範例輸出」；也可以直接貼上、修改 JSON，確認後進入下一步。每一步標題會標示來源：「AI 實際辨識結果」「AI 依場景與目標產生」「內建場景」「預製範例・未呼叫 AI」或「已手動編輯」；上游步驟改過時，後面的步驟會提示「上游已變更，建議重新產生」。Step 1 下方有場景俯視小圖（可拖曳調整物件位置）與程式調整紀錄；Step 3、4 下方有可展開的「自動修正紀錄」。Step 4 下方有可展開的「Candidate BT 格式說明」（必填欄位、座標單位與一個可一鍵填入的最小範例）。
 3. **語意目標拆解與追溯**：Step 2 的 JSON 可以包含 `goal_clauses`，Step 2 下方會列出拆解後的子目標；Step 4 下方的「語意目標追溯」把每個子目標對應到 BT 節點，點一下子目標會在 BT 結構樹中標示對應節點。
 4. **BT 結構樹與靜態預檢**：Step 4 會即時顯示 BT 結構樹，並逐個任務檢查 Target 是否存在、抓取點是否在物件上、夾爪下降時會不會碰到料箱牆或其他物件、放置點是否合理。
 5. **Step 5 模擬前預檢**：有任何錯誤 →「預檢未通過」，逐條列出原因；只有警告 →「預檢通過」，以黃字列出警告。
@@ -101,7 +114,7 @@ python -m http.server 8000
 ## English
 
 ### What it is
-GDO uses AI to help generate behavior trees (BT) for robot pick-and-place tasks. You describe the goal in one sentence; the system helps decompose the goal and generate a behavior tree, runs a pre-simulation check, and then previews in a browser-based 3D physics sandbox whether it can be executed. In the current version, Step 1 can recognize images with your own key, and Steps 2–4 are built-in samples. The whole program is a static web page that runs in your browser.
+GDO uses AI to help generate behavior trees (BT) for robot pick-and-place tasks. You describe the goal in one sentence; the system helps decompose the goal and generate a behavior tree, runs a pre-simulation check, and then previews in a browser-based 3D physics sandbox whether it can be executed. The whole program is a static web page that runs in your browser.
 
 ### Where it can go
 - **Human-to-Sim**: people set the goal in plain language and enter simulation without hand-writing a behavior tree. (The scope shown in this trial.)
@@ -112,7 +125,20 @@ This is a **trial version**. It contains only this flow:
 
 natural-language goal → behavior tree (BT) generation → pre-simulation check → 3D physics sandbox preview
 
-**Which steps actually call AI**: only **Step 1 (VLM scene modeling)** calls Gemini, and only when you provide your own Gemini API key and an RGB image. **Steps 2–4 are built-in sample outputs** (a gear/shaft pick-and-place scene). They are not generated from your image or goal and are labeled "預製範例・未呼叫 AI" (sample, no AI call) on screen; you can edit the JSON directly. The pre-simulation check and the 3D sandbox really run the behavior tree in Step 4. A PASS obtained with the built-in sample tree only means the sample task succeeded, not that your own goal was achieved.
+**With your own Gemini API key**: upload a photo of a tabletop and write one sentence → **Step 1** recognizes the objects and converts them into a scene → **Step 2** splits the goal into checkable sub-goals → **Step 3** plans a strategy → **Step 4** generates the behavior tree; if the program's checks fail, the model is asked to fix it (up to 2 rounds) → the pre-simulation check and the 3D sandbox use **the same scene** → the result is compared clause by clause with **your goal**. Without a photo, choose "範例照片" (a sample photo with five basic shapes) or "內建場景" (the built-in gear/shaft scene; Step 1 makes no AI call).
+
+**Without a key**: Steps 1–4 load built-in samples (gear/shaft scene), labeled "預製範例・未呼叫 AI" (sample, no AI call). You can edit the JSON and run the check; a PASS then only means the sample task succeeded, not that your goal was achieved.
+
+**Limitations**:
+- Object positions and sizes are **estimated from a single photo** and are only approximate. You can drag objects in the top-view map under Step 1 or edit the JSON. Overlapping, out-of-area or implausibly sized objects are adjusted minimally, and every adjustment is listed.
+- The sandbox uses **simplified shapes**: box, cylinder, cone, gear, shaft, spring, tray/container (plus the built-in T assembly). Other shapes are replaced by the closest one.
+- One run of Steps 1–4 makes about **4 Gemini calls** (up to 2 more when Steps 3–4 need fixes; none for Step 1 with the built-in scene). The running total is shown on the page. **Costs are charged to your key.**
+- **The image and the goal text are sent to Google** (Gemini API). The full prompts are in [`prompts.js`](prompts.js); the goal text is wrapped in `<user_goal>` and treated as data.
+- "Behavior tree PASS/FAIL" says whether the tree can be executed in the sandbox; "goal n/m met" says whether your goal was achieved. They are shown separately.
+
+![Sample photo + goal: the tree moves only the blue cylinder into the tray; the sandbox shows all five objects; goal 4/4 met](docs/04_photo_goal_result.png)
+
+**Try it with the sample photo**: enter your Gemini API key → in Step 1 set the scene source to "範例照片" (sample photo) → use the goal above → press the AI button in Steps 1–4 and confirm each → after the Step 5 check passes, open the 3D sandbox.
 
 **Trial boundaries**: for evaluation only; **no connection to real robots or external simulators**; the sandbox uses simplified physics, and its results do not represent real-robot performance.
 
@@ -132,13 +158,13 @@ Do not open `index.html` directly from disk (`file://`): browsers block the ES m
 - You need your own Gemini API key from Google AI Studio (get one at <https://aistudio.google.com/apikey>; there is also a link next to the key field). Paste it into the "Gemini API Key" field.
 - The key **stays only in the memory of this tab** (the input field). It is not written to `localStorage`, cookies or any file, and it is cleared when you reload or close the tab.
 - The key is sent in the `x-goog-api-key` HTTP header **only to Google's `generativelanguage.googleapis.com`**. It never appears in a URL and is not sent to WesmartAI or any other third party. The page's Content-Security-Policy only allows connections to its own origin and that domain.
-- Only Step 1 calls Gemini (see "Trial scope" above). Without a key or an image, Step 1 loads sample output labeled "預製範例・未呼叫 AI". Uploaded images are processed only in the browser and are sent to Google together with the key only when you press "呼叫 AI 分析影像" (analyze image with AI) in Step 1.
-- The model list offers `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.5-flash-lite` (checked against Google's official model list on 2026-12-20).
+- With a key, Steps 1–4 call Gemini (see "Trial scope" above) and request JSON structured output; without a key, samples are loaded and labeled "預製範例・未呼叫 AI". Uploaded images are processed only in the browser and are sent to Google together with the key only when you press "呼叫 AI 分析影像" (analyze image with AI) in Step 1; the goal text is sent to Google in the Step 1–4 calls.
+- The model list offers `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.5-flash-lite` (checked against Google's official model list on 2026-12-21: all three are stable and support image input and structured output).
 - The main page and the sandbox tab exchange the behavior tree and the sandbox result summary with `postMessage` (only with a tab of the same site that the main page opened), so this also works when the page is embedded in a frame on another site. A copy is also written to the browser's `localStorage` (`gdo_candidate_bt`, `gdo_sandbox_result`) as a fallback. Neither ever holds the key.
 
 ### Steps
 1. **Configuration** (left panel): enter the key, choose a model (a short description of each model is shown below the list), optionally upload a scene image (RGB: PNG/JPEG/WebP, up to 10 MB, with a thumbnail preview), and fill in the semantic goal. JSON fields are validated as you type; errors are explained in Chinese with the line and column, and the original browser message in parentheses. In the trial, the depth image, physical constraints, custom check rules and original BT fields are only format-checked and do not affect the check; the pre-simulation check uses the built-in rules in `bt_check.js`.
-2. **Step 1 VLM scene modeling** → **Step 2 semantic and failure analysis** → **Step 3 exploration strategy** → **Step 4 candidate BT**: in Step 1 press "🤖 呼叫 AI 分析影像"; in Steps 2–4 press "📄 載入範例輸出" (load sample output) or paste/edit the JSON, then confirm to move on. Each step is labeled with the source of its content: sample, AI result, or manually edited. Under Step 4, the expandable "Candidate BT 格式說明" (format guide) lists the required fields and units and offers a minimal passing example you can insert with one click.
+2. **Step 1 VLM scene modeling** → **Step 2 semantic and failure analysis** → **Step 3 exploration strategy** → **Step 4 candidate BT**: in Step 1 choose the scene source (uploaded photo, sample photo or built-in scene) and press "🤖 呼叫 AI 分析影像"; with a key, press "🤖 依場景與目標產生" (generate from scene and goal) in Steps 2–4, without a key "📄 載入範例輸出" (load sample output); you can also paste or edit the JSON, then confirm to move on. Each step is labeled with the source of its content (AI result, generated from scene and goal, built-in scene, sample, or manually edited); when an earlier step changes, later steps show "上游已變更，建議重新產生" (upstream changed, regenerate). Under Step 1 there is a top-view map of the scene (drag to adjust) and the list of automatic adjustments; under Steps 3 and 4 an expandable log of automatic fixes. Under Step 4, the expandable "Candidate BT 格式說明" (format guide) lists the required fields and units and offers a minimal passing example you can insert with one click.
 3. **Goal decomposition and tracing**: the Step 2 JSON may contain `goal_clauses`. Step 2 lists the decomposed sub-goals; "語意目標追溯" (goal tracing) under Step 4 maps each sub-goal to BT nodes, and clicking a sub-goal highlights its nodes in the BT tree.
 4. **BT tree and static check**: Step 4 shows the BT tree and checks each task: whether the Target exists, whether the grasp point is on the object, whether the gripper hits the bin walls or other objects on its way down, and whether the drop point is reasonable.
 5. **Step 5 pre-simulation check**: any error → "預檢未通過" (check failed), with each reason listed; warnings only → "預檢通過" (check passed), with the warnings listed in yellow.

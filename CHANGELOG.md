@@ -1,5 +1,36 @@
 # 更新紀錄 / Changelog
 
+## v5.1.0（2026-12-21）— Step 2–4 依照片與目標實際產生行為樹
+
+### 新增
+- **有 Gemini API Key 時，Step 1–4 都實際呼叫 Gemini**：Step 1 辨識照片中的物件並換算成場景（scene）；Step 2 把目標拆成可檢查的子目標；Step 3 排出策略；Step 4 產生行為樹。所有呼叫都要求 JSON 結構化輸出。
+- **場景描述（`scene.js`）**：桌面工作區（120 × 90 cm）與物件清單（方塊、圓柱、圓錐、齒輪、軸、彈簧、托盤／容器，另保留內建 T 組件）。物件重疊、超出工作區或尺寸不合理時做最小調整並列出。Step 1 下方有俯視小圖，可拖曳調整物件位置。
+- **預檢與沙盒依同一個場景**：行為樹帶 `_scene` 時，模擬前預檢與 3D 沙盒都從場景建立物件；托盤是放置目的地，放進可放置區域內就算放置成功。沒有 `_scene` 時使用內建齒輪／軸場景，結果與 v5.0.1 相同。
+- **子目標新增類型**：放進容器（placed_in）、不得碰觸（not_touched）、不得移動（not_moved）；沙盒記錄碰觸與位移。目標提到場景中沒有的東西時，顯示「場景中找不到：○○」。
+- **自動修正**：Step 3 的策略與子目標不一致、Step 4 的行為樹以不得碰觸的物件為 Target 或未通過預檢時，把錯誤回饋給模型修正，Step 3、4 合計最多 2 輪；每一輪的錯誤與修改都列在可展開的「自動修正紀錄」。仍不通過就停下並顯示原因，讓你手動編輯。
+- 範例照片 `demo/sample_scene.png`（以 three.js 渲染的五個基本形狀物件），可在沒有照片時試用；也可選內建場景、只寫目標。
+- 每一步顯示呼叫狀態與修正輪次、可取消；畫面上方顯示本次累計呼叫次數。金鑰無效、額度不足、模型不存在、逾時、被安全機制擋下、回傳不是合法 JSON 都有中文說明與下一步建議。
+- 提示詞集中在 `prompts.js`；目標文字以 `<user_goal>` 區隔並當成資料處理。
+
+### 調整
+- 結果分開顯示：「行為樹 PASS／FAIL」（能否執行）與「目標 n/m 達成」（有沒有完成你的目標）；目標未全部達成時不會只顯示 PASS。
+- 依場景執行時，放置下降中搬運物件撞到其他物件也算碰撞；預檢同步檢查放置時會不會壓到或撞到其他物件。
+- 沒有金鑰時維持內建範例並說明輸入金鑰後會實際產生；左側欄「關於 GDO」拿掉 v5.0.1 的暫時說明。
+
+---
+
+## v5.1.0 (2026-12-21) — Steps 2–4 generate the behavior tree from your photo and goal (English summary)
+
+- With your own Gemini API key, Steps 1–4 call Gemini with JSON structured output: Step 1 turns the photo into a scene, Step 2 splits the goal into checkable sub-goals, Step 3 plans, Step 4 generates the behavior tree.
+- New scene description (`scene.js`): a 120 × 90 cm tabletop with basic shapes (box, cylinder, cone, gear, shaft, spring, tray/container, built-in T assembly). Minimal automatic adjustments are listed; objects can be dragged in a top-view map.
+- The pre-simulation check and the sandbox use the same scene; without a scene, the built-in gear/shaft scene gives the same results as v5.0.1.
+- New sub-goal types: placed_in, not_touched, not_moved. Objects the goal mentions but the scene lacks are reported as "not found in scene".
+- Automatic fixes for Steps 3–4 (up to 2 rounds in total), with every round listed. Status, cancel and a call counter are shown; errors (invalid key, quota, missing model, timeout, safety block, invalid JSON) are explained in Chinese.
+- A sample photo rendered with three.js; prompts in `prompts.js`; the goal text is wrapped in `<user_goal>` and treated as data.
+- Results show "behavior tree PASS/FAIL" and "goal n/m met" separately.
+
+---
+
 ## v5.0.1（2026-12-21）— 依試用回饋調整
 
 本版不新增 AI 能力：Step 2–4 仍是內建範例輸出，本版只把它標示清楚。模擬前預檢規則（`bt_check.js`）與 3D 沙盒的物理邏輯沒有改變，四個展示檔的預檢與沙盒結果與 v5.0 相同。
