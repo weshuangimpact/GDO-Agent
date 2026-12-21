@@ -240,7 +240,7 @@ export function staticCheck(bt) {
       const dy = floor - lo[1];
       lo[1] += dy; hi[1] += dy;
       const nb = { lo, hi, moved: k };
-      for (const [oid, ob] of [...Object.entries(scene), ...env.trays]) if (oid !== id && overlap(nb, ob)) add('warn', k, '放置點', `任務 #${k}：${id} 放置後可能與 ${oid} 重疊`);
+      for (const [oid, ob] of [...Object.entries(scene), ...env.trays]) if (oid !== id && overlap(nb, ob)) add(sceneMode ? 'err' : 'warn', k, '放置點', sceneMode ? `任務 #${k}：${id} 放置時會壓到或撞到 ${oid} → 換一個空的放置點` : `任務 #${k}：${id} 放置後可能與 ${oid} 重疊`);
       scene[id] = nb;
     }
   });

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com">
     <link rel="icon" href="data:,">
-    <title>GDO 試用版（Trial）v5.0.1 - WesmartAI™</title>
+    <title>GDO 試用版（Trial）v5.1.0 - WesmartAI™</title>
     <style>
         /* 與 3D 沙盒 (preview.css) 共用同一套色票、字體、圓角與按鈕樣式 */
         :root {
@@ -194,6 +194,29 @@
         .toast-wrap { position: fixed; left: 16px; bottom: 44px; display: flex; flex-direction: column; gap: 8px; z-index: 50; pointer-events: none; }
         .toast { width: 248px; background: rgba(20,25,34,.97); border: 1px solid var(--line2); border-left: 3px solid var(--blue); padding: 10px 14px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.4); opacity: 0; transform: translateY(10px); transition: .25s; font-size: 12.5px; }
         .toast.show { opacity: 1; transform: translateY(0); }
+        /* v5.1：場景來源、俯視小圖、AI 狀態、修正紀錄 */
+        .scene-src { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 8px; font-size: 12.5px; color: var(--muted); }
+        .scene-src select { width: auto; padding: 4px 8px; font-size: 12.5px; }
+        .scene-box { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 10px; margin: 8px 0; }
+        .scene-box[hidden] { display: none; }
+        #sceneMap { width: 100%; max-width: 360px; aspect-ratio: 4 / 3; background: #0d1117; border: 1px solid var(--line2); border-radius: 6px; touch-action: none; cursor: grab; }
+        .scene-side { font-size: 12px; color: var(--muted); }
+        .scene-side .est { color: var(--yellow); margin-bottom: 6px; }
+        .scene-side ul { margin: 4px 0 0 16px; padding: 0; } .scene-side li { margin: 2px 0; }
+        .ai-status { font-size: 12.5px; color: #9cc2ff; margin: 6px 0; display: flex; gap: 10px; align-items: center; }
+        .ai-status:empty { display: none; }
+        .ai-status button { padding: 3px 10px; font-size: 12px; }
+        .fix-log { margin: 8px 0; font-size: 12.5px; border: 1px solid var(--line2); border-radius: 6px; padding: 6px 10px; background: #10151c; }
+        .fix-log[hidden] { display: none; }
+        .fix-log summary { cursor: pointer; color: var(--yellow); }
+        .fix-log ol { margin: 6px 0 0 18px; padding: 0; } .fix-log li { margin: 6px 0; } .fix-log li small { display: block; color: var(--muted); }
+        .fix-log .ok { color: var(--green); } .fix-log .bad { color: var(--red); }
+        .step-note .up { display: block; color: var(--orange); }
+        .step-note .nf { display: block; color: var(--red); font-weight: 600; }
+        .chip.calls { background: #1d2a3d; color: #9cc2ff; }
+        .sb-sim-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+        #sandboxResult .verdict .gl { display: block; font-size: 13px; margin-top: 4px; }
+        #sandboxResult .verdict .gl.bad { color: var(--red); } #sandboxResult .verdict .gl.ok { color: var(--green); }
         .toast.ok { border-left-color: var(--green); } .toast.err { border-left-color: var(--red); color: #ffc2c8; } .toast.warn { border-left-color: var(--yellow); }
         ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #262f3d; border-radius: 6px; border: 2px solid var(--bg); } ::-webkit-scrollbar-track { background: transparent; }
         @media (max-width: 1250px) { .container { grid-template-columns: 1fr; } .p-config, .p-pipe, .p-result { grid-column: 1; grid-row: auto; } }
@@ -272,7 +295,7 @@
         <div class="logo">GDO</div>
         <div><h1>WesmartAI™</h1><h2>可信智慧整合有限公司</h2></div>
     </div>
-    <h3><abbr title="GDO：本工具的產品名稱（見下方「名詞說明」）">GDO</abbr> 試用版（Trial）v5.0.1<span>口語目標 → 行為樹（<abbr title="BT（Behavior Tree，行為樹）：把機器人任務拆成節點與執行順序的樹狀結構">BT</abbr>）→ 模擬前預檢 → 3D 沙盒</span></h3>
+    <h3><abbr title="GDO：本工具的產品名稱（見下方「名詞說明」）">GDO</abbr> 試用版（Trial）v5.1.0<span>口語目標 → 行為樹（<abbr title="BT（Behavior Tree，行為樹）：把機器人任務拆成節點與執行順序的樹狀結構">BT</abbr>）→ 模擬前預檢 → 3D 沙盒</span></h3>
 
     <div class="side-card">
         <div class="row"><span>目前步驟</span><b id="sideStep">Step 1 · VLM 環境建模</b><div class="mini-steps" id="miniSteps"><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -301,7 +324,7 @@
     <div class="side-info" id="sideInfo">
         <section class="side-box" id="aboutGdo">
             <h4>關於 GDO</h4>
-            <p><b>GDO 是什麼</b>　GDO 用 AI 輔助產生機器人取放任務的行為樹（Behavior Tree）。你用一句話描述目標，系統協助拆解目標、產生行為樹，先做模擬前預檢，再在瀏覽器的 3D 物理沙盒裡預覽能不能執行。<b>目前版本 Step 1 可用自己的金鑰做影像辨識，Step 2–4 為內建範例。</b></p>
+            <p><b>GDO 是什麼</b>　GDO 用 AI 輔助產生機器人取放任務的行為樹（Behavior Tree）。你用一句話描述目標，系統協助拆解目標、產生行為樹，先做模擬前預檢，再在瀏覽器的 3D 物理沙盒裡預覽能不能執行。</p>
             <p><b>試用版的邊界</b>　僅供評估；不連接實體機器人或外部模擬器；沙盒為簡化物理，結果不代表實機表現。</p>
             <details id="aboutMore">
                 <summary>展開看更多</summary>
@@ -381,7 +404,7 @@
 
         <!-- 右側管線 -->
         <div class="panel p-pipe">
-            <h2 class="panel-title"><span><span class="num">2</span>Agentic 執行管線 (<abbr title="HITL（Human-in-the-Loop，人在迴路中）：每一步由人檢查、修改並確認後才往下走">HITL</abbr> 編輯模式)</span><span><span class="chip" id="pipeChip">0 / 5 已確認</span><span class="chip sys" id="pipeSys" title="系統狀態">待機中</span></span></h2>
+            <h2 class="panel-title"><span><span class="num">2</span>Agentic 執行管線 (<abbr title="HITL（Human-in-the-Loop，人在迴路中）：每一步由人檢查、修改並確認後才往下走">HITL</abbr> 編輯模式)</span><span><span class="chip" id="pipeChip">0 / 5 已確認</span><span class="chip sys" id="pipeSys" title="系統狀態">待機中</span><span class="chip calls" id="aiCalls" title="本次開啟頁面後實際呼叫 Gemini 的次數（費用由你的金鑰負擔）">Gemini 呼叫 0 次</span></span></h2>
             <div class="stepper">
                 <div class="step-container" id="step1" data-step="1">
                     <div class="step-num">1</div>
@@ -389,12 +412,28 @@
                         <div class="step-header" onclick="toggleStep(1)"><span class="caret">▼</span><span class="t">[Step 1] <abbr title="VLM（Vision-Language Model，視覺語言模型）：能同時理解影像與文字的 AI 模型">VLM</abbr> 環境建模</span><span class="src-badge" id="srcBadge1" hidden></span><span class="chip">待處理</span></div>
                         <div class="step-body">
                             <div class="step-note" id="srcNote1"></div>
+                            <div class="scene-src">場景來源
+                                <select id="sceneSrc" title="有 Gemini API Key 時，Step 1 依這裡選的來源建立場景">
+                                    <option value="photo">上傳的照片（系統配置「視覺影像」）</option>
+                                    <option value="sample">範例照片（五個基本形狀物件）</option>
+                                    <option value="builtin">內建場景（齒輪／軸，不呼叫 AI）</option>
+                                </select>
+                                <a href="demo/sample_scene.png" target="_blank" rel="noopener">看範例照片 ↗</a>
+                            </div>
+                            <div class="ai-status" id="aiStatus1"></div>
                             <textarea id="outVlm" class="json-editor json-live" placeholder="在此貼上 JSON，或按下方按鈕呼叫 AI／載入範例..."></textarea>
                             <div class="json-err" id="outVlm_err"></div><div class="json-ok" id="outVlm_ok">✓ JSON 格式正確</div>
+                            <div class="scene-box" id="sceneBox" hidden>
+                                <canvas id="sceneMap" width="720" height="540" aria-label="場景俯視小圖"></canvas>
+                                <div class="scene-side">
+                                    <div class="est">位置與大小由單張照片估計，僅為示意，可在下方調整（拖曳小圖中的物件，或直接改 JSON）。</div>
+                                    <div id="sceneInfo"></div>
+                                </div>
+                            </div>
                             <div class="btn-group">
                                 <button class="btn-ai" onclick="runAiStep(1)">🤖 呼叫 AI 分析影像</button>
                                 <button class="btn-success" onclick="proceedToStep(2)">✅ 確認並進入 Step 2</button>
-                                <span class="ai-note" id="aiNote1">需要 Gemini API Key 與一張 RGB 影像才會真的呼叫 AI；否則載入範例。</span>
+                                <span class="ai-note" id="aiNote1">沒有 Gemini API Key 時載入內建範例；輸入自己的金鑰後，Step 1–4 會依你的照片與目標實際產生。</span>
                             </div>
                         </div>
                     </div>
@@ -406,6 +445,7 @@
                         <div class="step-header" onclick="toggleStep(2)"><span class="caret">▼</span><span class="t">[Step 2] GDO 語意與失效分析</span><span class="src-badge" id="srcBadge2" hidden></span><span class="chip">待處理</span></div>
                         <div class="step-body">
                             <div class="step-note" id="srcNote2"></div>
+                            <div class="ai-status" id="aiStatus2"></div>
                             <textarea id="outUnderstanding" class="json-editor json-live" placeholder="在此貼上 JSON，或按「載入範例輸出」..."></textarea>
                             <div class="json-err" id="outUnderstanding_err"></div><div class="json-ok" id="outUnderstanding_ok">✓ JSON 格式正確</div>
                             <div class="goal-view" id="goalClausesView"></div>
@@ -423,6 +463,8 @@
                         <div class="step-header" onclick="toggleStep(3)"><span class="caret">▼</span><span class="t">[Step 3] 探索策略矩陣</span><span class="src-badge" id="srcBadge3" hidden></span><span class="chip">待處理</span></div>
                         <div class="step-body">
                             <div class="step-note" id="srcNote3"></div>
+                            <div class="ai-status" id="aiStatus3"></div>
+                            <details class="fix-log" id="fixLog3" hidden><summary></summary><ol></ol></details>
                             <textarea id="outPlan" class="json-editor json-live" placeholder="在此貼上 JSON，或按「載入範例輸出」..."></textarea>
                             <div class="json-err" id="outPlan_err"></div><div class="json-ok" id="outPlan_ok">✓ JSON 格式正確</div>
                             <div class="btn-group">
@@ -439,6 +481,8 @@
                         <div class="step-header" onclick="toggleStep(4)"><span class="caret">▼</span><span class="t">[Step 4] 候選策略產出 (Candidate BT)</span><span class="src-badge" id="srcBadge4" hidden></span><span class="chip">待處理</span></div>
                         <div class="step-body">
                             <div class="step-note" id="srcNote4"></div>
+                            <div class="ai-status" id="aiStatus4"></div>
+                            <details class="fix-log" id="fixLog4" hidden><summary></summary><ol></ol></details>
                             <textarea id="outCandidate" class="json-editor json-live" placeholder="在此貼上 Candidate BT JSON，或按「載入範例輸出」；格式見下方「Candidate BT 格式說明」..."></textarea>
                             <div class="json-err" id="outCandidate_err"></div><div class="json-ok" id="outCandidate_ok">✓ JSON 格式正確</div>
                             <details class="fmt-help" id="btFormatHelp">
@@ -506,6 +550,7 @@
                     <div class="kpi"><span>語意目標</span><b>–</b></div>
                 </div>
             <div class="trial-note" id="sbTrialNote"></div>
+            <div class="sb-sim-note">沙盒以簡化形狀與單張照片估計的位置進行，結果僅供評估行為樹的可行性，不代表實機結果。「行為樹 PASS／FAIL」表示行為樹能否執行；「目標 n/m 達成」表示有沒有完成你的目標，兩者分開看。</div>
         </div>
     </div>
 </div>
@@ -528,8 +573,12 @@
 <script type="module">
     // BT 結構樹 + 靜態預檢（規則與 3D 沙盒共用 bt_check.js）
     import { staticCheck, btTree } from './bt_check.js';
-    import { readClauses, traceClause } from './goal_check.js';
+    import { readClauses, traceClause, CHECK_LABEL } from './goal_check.js';
+    import * as GDOPipe from './pipeline.js';
+    import * as GDOScene from './scene.js';
     window.GDOStaticCheck = staticCheck;   // Step 5 模擬前預檢使用
+    window.GDOPipe = GDOPipe;              // v5.1：Gemini 呼叫與各步驟檢查
+    window.GDOScene = GDOScene;            // v5.1：場景格式
     const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     window.renderBtInsight = function (bt) {
         const tv = document.getElementById('btTreeView'), cv = document.getElementById('btCheckView');
@@ -553,7 +602,8 @@
     { const el = document.getElementById('outCandidate'); if (el && el.value.trim()) { try { window.renderBtInsight(JSON.parse(el.value)); } catch {} } }
 
     // 語意目標拆解（Step 2）＋語意目標追溯（Step 4，子句 ↔ BT 節點）
-    const CHECK_TXT = { target_placed: (c) => `${c.target} 放置成功`, no_collision: () => '全程碰撞 0', cycle_time_max: (c) => `總週期 ≤ ${c.seconds} s`, order_before: (c) => `${c.before} 先於 ${c.after} 完成` };
+    const CHECK_TXT = { target_placed: (c) => `${c.target} 放置成功`, no_collision: () => '全程碰撞 0', cycle_time_max: (c) => `總週期 ≤ ${c.seconds} s`, order_before: (c) => `${c.before} 先於 ${c.after} 完成`,
+        placed_in: (c) => `${c.target} 最終在 ${c.container} 範圍內`, not_touched: (c) => `執行期間不碰 ${c.object}`, not_moved: (c) => `${c.object} 位移 ≤ ${Math.round((Number(c.tolerance_m) || 0.02) * 100)} cm` };
     const ckText = (c) => (c && CHECK_TXT[c.type] ? CHECK_TXT[c.type](c) : (c && c.type) || '—');
     const tryJson = (id) => { try { const v = document.getElementById(id).value.trim(); return v ? JSON.parse(v) : null; } catch { return null; } };
     let traceSel = -1;
@@ -764,11 +814,13 @@
         if (!r) return;
         if (r.state === 'running') { markResultStale('3D 沙盒正在執行新的一輪'); setSys(`3D 沙盒執行中（${r.total} 個任務）`, 'run'); return; }
         document.getElementById('resultPanel').classList.remove('stale');
-        setSys(`沙盒 ${r.verdict} · ${r.success}/${r.total} · 碰撞 ${r.collisions}`, r.verdict === 'PASS' ? 'ok' : 'bad');
+        setSys(`沙盒 ${r.verdict} · ${r.success}/${r.total} · 碰撞 ${r.collisions}${r.goal ? ` · 目標 ${r.goal.met}/${r.goal.total}` : ''}`, r.verdict === 'PASS' && (!r.goal || r.goal.met === r.goal.total) ? 'ok' : 'bad');
         const el = document.getElementById('sandboxResult');
         const pass = r.verdict === 'PASS';
         el.className = pass ? 'pass' : 'fail';
-        el.innerHTML = `<div class="verdict">${escapeHtml(r.verdict)}<small>3D 沙盒驗證</small></div>`
+        const goalAll = r.goal && r.goal.met === r.goal.total;
+        const gl = r.goal ? `<span class="gl ${goalAll ? 'ok' : 'bad'}">目標 ${r.goal.met}/${r.goal.total} 達成${goalAll ? '' : '（未全部達成）'}</span>` : '';
+        el.innerHTML = `<div class="verdict">${r.goal ? '行為樹 ' : ''}${escapeHtml(r.verdict)}<small>3D 沙盒驗證${r.goal ? '：行為樹能否執行' : ''}</small>${gl}</div>`
             + `<div class="kpi"><span>成功任務</span><b>${r.success}/${r.total}</b></div>`
             + `<div class="kpi"><span>碰撞</span><b style="color:${r.collisions ? 'var(--red)' : 'var(--green)'}">${r.collisions}</b></div>`
             + `<div class="kpi" title="自按下執行到夾爪回到原點的模擬時間（與沙盒「排程總時間」相同）"><span>排程總時間</span><b>${Number(r.total_time_s).toFixed(1)} s</b></div>`
@@ -777,7 +829,7 @@
         document.getElementById('sbTrialNote').textContent = r.sample_bt ? '此結果針對內建範例任務，不代表已完成你輸入的目標。' : '';
         if (stale) markResultStale('這是先前開啟頁面時留下的結果');
         const s = document.getElementById('sideSandbox');
-        s.textContent = `${r.verdict} · ${r.success}/${r.total} 成功 · 碰撞 ${r.collisions}`;
+        s.textContent = `${r.verdict} · ${r.success}/${r.total} 成功 · 碰撞 ${r.collisions}${r.goal ? ` · 目標 ${r.goal.met}/${r.goal.total}` : ''}`;
         s.className = pass ? 'ok' : 'bad';
     }
     function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -834,20 +886,26 @@
     const FIELD_LABEL = { semanticGoal: '人類語意目標 (Goal)', constraints: '物理邊界限制', customRules: '自訂預檢規則', originalBt: '原始行為樹', outVlm: 'Step 1 環境建模 JSON', outUnderstanding: 'Step 2 語意與失效分析 JSON', outPlan: 'Step 3 探索策略 JSON', outCandidate: 'Step 4 Candidate BT' };
     const stepSrc = { 1: null, 2: null, 3: null, 4: null };   // 'sample' | 'ai' | 'edited' | null
     let step1FromAi = false;   // Step 1 最近一次是否為 AI 實際辨識結果
-    const SRC_TEXT = { sample: '預製範例・未呼叫 AI', ai: 'AI 實際辨識結果', edited: '已手動編輯' };
+    const SRC_TEXT = { sample: '預製範例・未呼叫 AI', ai: 'AI 實際辨識結果', edited: '已手動編輯', builtin: '內建場景・未呼叫 AI', gen: 'AI 依場景與目標產生' };
+    const upstreamChanged = { 2: false, 3: false, 4: false };   // 上游步驟在本步產生之後被改過
+    const stepNotes = { 1: '', 2: '', 3: '', 4: '' };           // 本步 AI 產生時的附註（找不到的物件、修正結果等）
     function renderSrc() {
         for (let n = 1; n <= 4; n++) {
             const s = stepSrc[n], b = document.getElementById('srcBadge' + n), note = document.getElementById('srcNote' + n);
             b.hidden = !s; b.textContent = s ? SRC_TEXT[s] : ''; b.className = 'src-badge' + (s ? ' ' + s : '');
             let html = '';
-            if (n === 1 && s === 'sample') html = '未同時提供 Gemini API Key 與 RGB 影像，已載入範例（未呼叫 AI）。';
+            if (n === 1 && s === 'sample') html = '沒有 Gemini API Key，已載入內建範例（未呼叫 AI）。輸入自己的金鑰後，Step 1–4 會依你的照片與目標實際產生。';
+            if (n === 1 && s === 'builtin') html = '使用內建的齒輪／軸場景（未呼叫 AI）。Step 2–4 仍會依你的目標實際產生。';
             if (n === 1 && s === 'ai') {
                 const v = (() => { try { return JSON.parse(document.getElementById('outVlm').value); } catch { return null; } })();
-                html = '以下是 Gemini 依你上傳的影像實際辨識的結果。';
+                html = '以下是 Gemini 依照片實際辨識的結果，已換算成場景（scene）。';
                 if (v && (v.target_object == null || (typeof v.target_object === 'object' && !v.target_object.id))) html += '<span class="hint">AI 未指出目標物件，可在 JSON 中手動填入 target_object。</span>';
             }
+            if (n > 1 && s === 'gen') html = 'Gemini 依 Step 1 的場景與你的目標實際產生。';
+            if (stepNotes[n]) html += stepNotes[n];
+            if (n > 1 && s && upstreamChanged[n]) html += '<span class="up">上游已變更，建議重新產生。</span>';
             if (n > 1 && s === 'sample') {
-                html = '試用版的 Step 2–4 不會依你輸入的目標產生內容，你可以直接編輯下方 JSON 再做預檢。';
+                html = '沒有 Gemini API Key，已載入內建範例：不會依你輸入的目標產生內容，你可以直接編輯下方 JSON 再做預檢。';
                 if (step1FromAi) html += '<span class="warn">以下範例使用內建的齒輪／軸場景，與你上傳的影像和輸入的目標無關。</span>';
             }
             note.innerHTML = html;
@@ -873,6 +931,8 @@
         const el = document.getElementById(id);
         if (!el.value.trim()) setSrc(Number(n), null);
         else if (stepSrc[n] && stepSrc[n] !== 'edited' && el.value !== baseline[id]) setSrc(Number(n), 'edited');
+        markDownstream(Number(n));
+        if (id === 'outVlm') drawSceneMap();
         if (id === 'outCandidate') markResultStale('Step 4 的 BT 已變更');
     }));
 
@@ -906,10 +966,12 @@
     }
 
     // --- AI Generation Handlers ---
+    const hasKey = () => !!document.getElementById('apiKey').value.trim();
     async function runAiStep(step) {
         if (eStopTriggered) { toast('E-Stop 啟動中，AI 生成已停用。', 'err'); return; }
+        if (hasKey()) return runGenStep(step);   // v5.1：有金鑰 → 依場景與目標實際產生
         const outId = OUT_IDS[step];
-        const willCallAi = step === 1 && document.getElementById('apiKey').value.trim() && document.getElementById('imageInput').files[0];
+        const willCallAi = false;
         if (!willCallAi && !(await confirmOverwrite([outId], `載入 Step ${step} 範例輸出`, '範例為內建的齒輪／軸場景，不會依你的影像或目標產生。'))) return;
         const btn = document.querySelector(`#step${step} .btn-ai`);
         if (btn) { btn.classList.add('loading'); btn.disabled = true; }
@@ -941,6 +1003,208 @@
             if (btn) { btn.classList.remove('loading'); btn.disabled = eStopTriggered; }
         }
     }
+
+    // ======================================================================
+    // v5.1：依照片（或內建場景）與目標，實際呼叫 Gemini 產生 Step 1–4
+    // ======================================================================
+    let aiCalls = 0, aiAbort = null, step3Used = 0, genBusy = false;
+    const countingFetch = (...a) => { aiCalls++; document.getElementById('aiCalls').textContent = `Gemini 呼叫 ${aiCalls} 次`; return fetch(...a); };
+    function aiOpts(extra) {
+        return { apiKey: document.getElementById('apiKey').value.trim(), model: document.getElementById('geminiModel').value, goal: document.getElementById('semanticGoal').value.trim(), signal: aiAbort.signal, fetchImpl: countingFetch, timeoutMs: window.__gdoAiTimeoutMs || undefined, ...extra };
+    }
+    function setAiStatus(step, text) {
+        const el = document.getElementById('aiStatus' + step);
+        el.innerHTML = text ? `<span>⏳ ${escHtml(text)}</span><button class="btn-secondary" type="button" onclick="cancelAi()">取消</button>` : '';
+        if (text) setSys(`Step ${step}：${text}`, 'run');
+    }
+    function cancelAi() { if (aiAbort) aiAbort.abort(); }
+    function renderAiButtons() {
+        const k = hasKey();
+        [2, 3, 4].forEach((n) => { const b = document.querySelector(`#step${n} .btn-ai`); if (b && !b.classList.contains('loading')) b.textContent = k ? '🤖 依場景與目標產生' : '📄 載入範例輸出'; });
+    }
+    function markDownstream(n) {
+        for (let m = n + 1; m <= 4; m++) if (document.getElementById(OUT_IDS[m]).value.trim() && stepSrc[m]) upstreamChanged[m] = true;
+        renderSrc();
+    }
+    function readJsonField(id, label) {
+        const v = document.getElementById(id).value.trim();
+        if (!v) throw new Error(`請先完成 ${label}`);
+        try { return JSON.parse(v); } catch (e) { throw new Error(`${label} 的 JSON 格式錯誤：${jsonErrorZh(e.message)}`); }
+    }
+    function currentScene() { return window.GDOPipe.readScene(readJsonField('outVlm', 'Step 1')); }
+    function renderFixLog(step, rounds) {
+        const d = document.getElementById('fixLog' + step);
+        if (!rounds.length) { d.hidden = true; return; }
+        d.hidden = false;
+        const last = rounds[rounds.length - 1];
+        d.querySelector('summary').textContent = `自動修正紀錄：修正 ${rounds.length - 1} 輪，${last.errors.length ? `仍有 ${last.errors.length} 項未通過` : '最後一版通過程式檢查'}（展開查看每一輪的錯誤與修改）`;
+        d.querySelector('ol').innerHTML = rounds.map((r, i) => `<li><b>${i === 0 ? '第一次產生' : `第 ${i} 輪修正`}</b>：${r.errors.length ? `<span class="bad">未通過 ${r.errors.length} 項</span>` : '<span class="ok">通過程式檢查</span>'}${r.summary ? `<small>${escHtml(r.summary)}</small>` : ''}${r.errors.map((e) => `<small>✖ ${escHtml(e)}</small>`).join('')}</li>`).join('');
+    }
+    const btSummary = (bt) => { const l = []; const w = (n) => { if (!n || typeof n !== 'object') return; if (n.Node === 'FindGraspPoint') l.push(`${n.Target} 抓 ${JSON.stringify(n.offset_xyz)} 放 ${JSON.stringify(n.drop_xyz)}`); (n.Nodes || []).forEach(w); }; w(bt); return '行為樹：' + (l.join('；') || '（無任務）'); };
+    const planSummary = (p) => '搬移：' + ((p && p.steps) || []).filter((s) => s.action === 'move').map((s) => `${s.object}→${s.destination}`).join('、') + '；避開／保持：' + ((p && p.steps) || []).filter((s) => s.action !== 'move').map((s) => s.object).join('、');
+
+    async function runGenStep(step) {
+        if (genBusy) return;
+        const outId = OUT_IDS[step];
+        if (!(await confirmOverwrite([outId], `重新產生 Step ${step}`, '會用 Gemini 依目前的場景與目標重新產生這一步。'))) return;
+        const btn = document.querySelector(`#step${step} .btn-ai`);
+        genBusy = true;
+        if (btn) { btn.classList.add('loading'); btn.disabled = true; }
+        if (stepState[step] === 'pending') setStep(step, 'active');
+        document.getElementById('demoTag').hidden = true;
+        aiAbort = new AbortController();
+        const P = window.GDOPipe;
+        stepNotes[step] = '';
+        try {
+            if (!P) throw new Error('模組尚未載入，請稍後再試');
+            if (step === 1) {
+                const src = document.getElementById('sceneSrc').value;
+                if (src === 'builtin') {
+                    setField('outVlm', JSON.stringify({ builtin: true, note: '內建齒輪／軸場景（幾何與沙盒相同）', objects: window.GDOScene.BUILTIN_OBJECTS }, null, 2));
+                    setSrc(1, 'builtin');
+                } else {
+                    let image;
+                    if (src === 'sample') {
+                        const r = await fetch('demo/sample_scene.png');
+                        if (!r.ok) throw new Error('範例照片載入失敗');
+                        image = { mimeType: 'image/png', data: (await getBase64(await r.blob())).split(',')[1] };
+                    } else {
+                        const f = document.getElementById('imageInput').files[0];
+                        if (!f) throw new Error('請先在「視覺影像 (RGB)」選擇照片，或把場景來源改成「範例照片」或「內建場景」');
+                        image = { mimeType: f.type, data: (await getBase64(f)).split(',')[1] };
+                    }
+                    setAiStatus(1, '呼叫 Gemini 辨識照片中的物件…');
+                    const v = await P.runStep1(aiOpts({ image }));
+                    setField('outVlm', JSON.stringify(v, null, 2));
+                    setSrc(1, 'ai');
+                }
+                drawSceneMap();
+            } else if (step === 2) {
+                const { scene } = currentScene();
+                setAiStatus(2, '呼叫 Gemini 拆解目標…');
+                const r = await P.runStep2(aiOpts({ scene }));
+                setField('outUnderstanding', JSON.stringify(r.understanding, null, 2));
+                if (r.notFound.length) stepNotes[2] += `<span class="nf">場景中找不到：${r.notFound.map(escHtml).join('、')}</span>`;
+                if (r.problems.length) stepNotes[2] += `<span class="hint">${r.problems.map(escHtml).join('<br>')}</span>`;
+                setSrc(2, 'gen');
+            } else if (step === 3) {
+                const { scene } = currentScene();
+                const und = readJsonField('outUnderstanding', 'Step 2');
+                const rounds = [];
+                let plan = null, feedback = null;
+                step3Used = 0;
+                for (let round = 0; round <= P.MAX_CORRECTIONS; round++) {
+                    setAiStatus(3, round ? `呼叫 Gemini 修正策略（第 ${round} 輪修正）…` : '呼叫 Gemini 規劃策略…');
+                    plan = await P.callGemini(aiOpts({ prompt: P.planPrompt(aiOpts().goal, scene, und, feedback), schema: P.PLAN_SCHEMA }));
+                    const errs = P.checkPlan(plan, und, scene);
+                    rounds.push({ errors: errs, summary: planSummary(plan) });
+                    renderFixLog(3, rounds);
+                    if (!errs.length) break;
+                    if (round === P.MAX_CORRECTIONS) break;
+                    step3Used = round + 1;
+                    feedback = errs.map((e) => '- ' + e).join('\n');
+                }
+                setField('outPlan', JSON.stringify(plan, null, 2));
+                const last = rounds[rounds.length - 1];
+                stepNotes[3] = last.errors.length ? `<span class="nf">修正 ${P.MAX_CORRECTIONS} 輪後策略仍與子目標不一致：${last.errors.map(escHtml).join('；')}。請手動編輯下方 JSON。</span>` : '';
+                setSrc(3, 'gen');
+            } else if (step === 4) {
+                const { scene } = currentScene();
+                const und = readJsonField('outUnderstanding', 'Step 2'), plan = readJsonField('outPlan', 'Step 3');
+                const rounds = [];
+                let bt = null, errs = [], feedback = null;
+                const budget = Math.max(0, P.MAX_CORRECTIONS - step3Used);
+                for (let round = 0; round <= budget; round++) {
+                    setAiStatus(4, round ? `呼叫 Gemini 修正行為樹（第 ${round} 輪修正）…` : '呼叫 Gemini 產生行為樹…');
+                    const raw = await P.callGemini(aiOpts({ prompt: P.btPrompt(aiOpts().goal, scene, und, plan, feedback), schema: P.BT_SCHEMA }));
+                    bt = P.cleanBT(raw, scene);
+                    errs = P.checkBT(bt, und, scene).errors;
+                    rounds.push({ errors: errs, summary: btSummary(bt) });
+                    renderFixLog(4, rounds);
+                    if (!errs.length || round === budget) break;
+                    feedback = `上一版：${JSON.stringify(P.cleanBT(raw, null))}\n錯誤：\n` + errs.map((e) => '- ' + e).join('\n');
+                }
+                setField('outCandidate', JSON.stringify(bt, null, 2));
+                stepNotes[4] = errs.length ? `<span class="nf">${rounds.length > 1 ? `修正 ${rounds.length - 1} 輪後` : ''}行為樹仍未通過程式檢查（${errs.length} 項，見下方修正紀錄）。請手動編輯 JSON 後再預檢。</span>` : '';
+                setSrc(4, 'gen');
+                markResultStale('已產生新的 BT');
+            }
+            for (let m = step + 1; m <= 4; m++) if (document.getElementById(OUT_IDS[m]).value.trim() && stepSrc[m]) upstreamChanged[m] = true;
+            upstreamChanged[step] = false;
+            renderSrc();
+            validateAll();
+            toast(`Step ${step} 完成。`, 'ok');
+            setSys(`Step ${step} 完成`, 'ok');
+        } catch (e) {
+            const msg = e && e.name === 'GeminiError' ? `${e.message}${e.hint ? '。' + e.hint : ''}` : (e && e.message) || String(e);
+            toast(`Step ${step}：${msg}`, e && e.kind === 'cancel' ? '' : 'err');
+            setSys(e && e.kind === 'cancel' ? `Step ${step} 已取消` : `Step ${step} 失敗`, e && e.kind === 'cancel' ? '' : 'bad');
+            stepNotes[step] = `<span class="nf">${escHtml(msg)}</span>`;
+            renderSrc();
+        } finally {
+            setAiStatus(step, '');
+            aiAbort = null; genBusy = false;
+            if (btn) { btn.classList.remove('loading'); btn.disabled = eStopTriggered; }
+        }
+    }
+
+    // ---------- Step 1 場景俯視小圖（可拖曳調整位置） ----------
+    let mapDrag = null;
+    function sceneFromEditor() { try { const v = JSON.parse(document.getElementById('outVlm').value); return Array.isArray(v.objects) && v.objects.length && v.objects.every((o) => o && Array.isArray(o.pos)) ? v : null; } catch { return null; } }
+    function drawSceneMap() {
+        const box = document.getElementById('sceneBox');
+        const v = sceneFromEditor();
+        if (!v || !window.GDOScene) { box.hidden = true; return; }
+        const S = window.GDOScene, { scene, adjustments, errors } = S.normalizeScene(v);
+        box.hidden = false;
+        const cv = document.getElementById('sceneMap'), g = cv.getContext('2d'), W = cv.width, H = cv.height, sc = Math.min(W / 1.3, H / 0.98);
+        const X = (x) => W / 2 + x * sc, Z = (z) => H / 2 + z * sc;
+        g.clearRect(0, 0, W, H);
+        g.fillStyle = '#1b2430'; g.fillRect(X(-0.6), Z(-0.45), 1.2 * sc, 0.9 * sc);
+        g.strokeStyle = '#4b6283'; g.lineWidth = 2; g.strokeRect(X(-0.6), Z(-0.45), 1.2 * sc, 0.9 * sc);
+        g.font = '22px system-ui, sans-serif'; g.textAlign = 'center';
+        for (const o of scene.objects) {
+            const b = S.objectAABB(o);
+            g.fillStyle = o.color; g.globalAlpha = o.kind === 'tray' ? 0.45 : 0.9;
+            if (['cylinder', 'cone', 'gear'].includes(o.kind)) { g.beginPath(); g.arc(X(o.pos[0]), Z(o.pos[1]), o.size[0] / 2 * sc, 0, Math.PI * 2); g.fill(); }
+            else g.fillRect(X(b.lo[0]), Z(b.lo[2]), (b.hi[0] - b.lo[0]) * sc, (b.hi[2] - b.lo[2]) * sc);
+            g.globalAlpha = 1;
+            if (o.kind === 'tray') { g.strokeStyle = '#d0d6de'; g.lineWidth = 3; g.strokeRect(X(b.lo[0]), Z(b.lo[2]), (b.hi[0] - b.lo[0]) * sc, (b.hi[2] - b.lo[2]) * sc); }
+            g.fillStyle = '#ffffff'; g.fillText(o.label, X(o.pos[0]), Z(b.hi[2]) + 24);
+        }
+        g.fillStyle = '#8b96a8'; g.font = '18px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText('俯視（上＝遠、下＝近）· 工作區 120 × 90 cm', 10, 22);
+        const tgt = v.target_object, dst = v.destination;
+        document.getElementById('sceneInfo').innerHTML = `<div>物件 ${scene.objects.length} 個${tgt ? ` · AI 判斷要搬：<b>${escHtml(tgt)}</b>` : ''}${dst ? ` · 目的地：<b>${escHtml(dst)}</b>` : ''}</div>`
+            + (adjustments.length || (v.adjustments || []).length ? `<div>程式做了以下最小調整：</div><ul>${[...(v.adjustments || []), ...adjustments].slice(0, 12).map((a) => `<li>${escHtml(a)}</li>`).join('')}</ul>` : '<div>程式檢查：物件沒有重疊、都在工作區內。</div>')
+            + (errors.length ? `<div class="nf" style="color:var(--red)">${errors.map(escHtml).join('<br>')}</div>` : '');
+        cv._map = { X, Z, sc, scene };
+    }
+    (function bindSceneMap() {
+        const cv = document.getElementById('sceneMap');
+        const toWorld = (e) => { const r = cv.getBoundingClientRect(), m = cv._map; const px = (e.clientX - r.left) * cv.width / r.width, py = (e.clientY - r.top) * cv.height / r.height; return [(px - cv.width / 2) / m.sc, (py - cv.height / 2) / m.sc]; };
+        cv.addEventListener('pointerdown', (e) => {
+            if (!cv._map) return;
+            const [x, z] = toWorld(e);
+            const hit = cv._map.scene.objects.slice().reverse().find((o) => { const b = window.GDOScene.objectAABB(o); return x >= b.lo[0] && x <= b.hi[0] && z >= b.lo[2] && z <= b.hi[2]; });
+            if (!hit) return;
+            mapDrag = { id: hit.id, dx: hit.pos[0] - x, dz: hit.pos[1] - z };
+            cv.setPointerCapture(e.pointerId);
+        });
+        cv.addEventListener('pointermove', (e) => {
+            if (!mapDrag) return;
+            const [x, z] = toWorld(e);
+            const v = sceneFromEditor(); if (!v) return;
+            const o = v.objects.find((q) => q.id === mapDrag.id); if (!o) return;
+            o.pos = [Math.round((x + mapDrag.dx) * 1000) / 1000, Math.round((z + mapDrag.dz) * 1000) / 1000];
+            const el = document.getElementById('outVlm');
+            el.value = JSON.stringify(v, null, 2);
+            drawSceneMap();
+        });
+        const end = () => { if (!mapDrag) return; mapDrag = null; document.getElementById('outVlm').dispatchEvent(new Event('input')); validateField('outVlm'); };
+        cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+        document.getElementById('apiKey').addEventListener('input', renderAiButtons);
+        document.getElementById('semanticGoal').addEventListener('input', () => markDownstream(1));
+    })();
 
     // --- Pipeline Progression (SSOT) ---
     function proceedToStep(targetStep) {
@@ -1080,7 +1344,9 @@
         setSys('待機中', '');
         document.getElementById('demoTag').hidden = true;
         ['outVlm','outUnderstanding','outPlan','outCandidate'].forEach(id => setField(id, ''));
-        [1, 2, 3, 4].forEach(n => { stepSrc[n] = null; }); step1FromAi = false; renderSrc();
+        [1, 2, 3, 4].forEach(n => { stepSrc[n] = null; stepNotes[n] = ''; if (n > 1) upstreamChanged[n] = false; }); step1FromAi = false; renderSrc();
+        [3, 4].forEach((n) => { document.getElementById('fixLog' + n).hidden = true; });
+        drawSceneMap();
         lastGovCheck = null;
         const gov = document.getElementById('outGov'); gov.innerText = '等待輸入...'; gov.className = '';
         document.getElementById('btnCont5').style.display = 'none';
