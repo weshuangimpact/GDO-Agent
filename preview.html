@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
 <link rel="icon" href="data:,">
-<title>GDO 試用版（Trial）v5.0 — 3D 動態沙盒</title>
+<title>GDO 試用版（Trial）v5.0.1 — 3D 動態沙盒</title>
 <link rel="stylesheet" href="preview.css">
 <script type="importmap">
 { "imports": {
@@ -22,7 +22,7 @@
     <div class="logo">GDO</div>
     <div>
       <div class="title">動態沙盒 · 幾何預覽與物理驗證</div>
-      <div class="sub">GDO 試用版（Trial）v5.0 — WesmartAI™</div>
+      <div class="sub">GDO 試用版（Trial）v5.0.1 — WesmartAI™</div>
     </div>
   </div>
 
@@ -35,15 +35,17 @@
     </div>
     <select id="demoSel" class="demo-sel" title="展示案例：切換即重置並載入">
       <option value="">🎬 展示案例…</option>
-      <option value="bt_pass">① 標準三件夾取（PASS）</option>
-      <option value="bt_grasp_miss">② 抓取點偏離 → MISS</option>
-      <option value="bt_collision">③ 抓取點貼牆 → 碰撞</option>
-      <option value="bt_sequence">④ 依序推演—先移開障礙再夾取（預檢通過／PASS）</option>
+      <option value="bt_pass">① 標準三件夾取｜預期：預檢通過、PASS</option>
+      <option value="bt_grasp_miss">② 抓取落空｜預期：預檢未通過、FAIL</option>
+      <option value="bt_collision">③ 抓取點貼牆｜預期：預檢未通過、FAIL（碰撞）</option>
+      <option value="bt_sequence">④ 依序推演—先移開障礙再夾取｜預期：預檢通過、PASS</option>
     </select>
   </div>
 
   <div class="state-chip" id="stateChip"><span class="dot"></span><span id="stateText">IDLE</span></div>
+  <nav class="top-links"><a href="https://github.com/weshuangimpact/GDO-Agent" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/weshuangimpact/GDO-Agent#readme" target="_blank" rel="noopener noreferrer">使用說明</a><a href="https://github.com/weshuangimpact/GDO-Agent/blob/main/LICENSE.md" target="_blank" rel="noopener noreferrer">授權條款</a><a href="https://github.com/weshuangimpact/GDO-Agent/issues/new" target="_blank" rel="noopener noreferrer">回饋</a></nav>
 </header>
+<div class="trial-strip" id="trialStrip" hidden></div>
 
 <main class="layout">
   <section class="viewport" id="viewport">
@@ -62,6 +64,19 @@
         <label><input type="checkbox" id="tgTrail" checked> TCP 軌跡 (T)</label>
         <label><input type="checkbox" id="tgShadow" checked> 陰影</label>
         <label title="開啟後，夾爪會實際推動接觸到的物件；關閉時只偵測不推擠"><input type="checkbox" id="tgResp"> 碰撞推擠</label>
+        <details class="shortcuts" id="shortcutList">
+          <summary>⌨ 快捷鍵</summary>
+          <dl>
+            <dt>Space</dt><dd>執行／暫停</dd>
+            <dt>N</dt><dd>單步（跑完目前任務後暫停）</dd>
+            <dt>R</dt><dd>重置場景</dd>
+            <dt>1 2 3 4</dt><dd>等角／俯視／正視／側視</dd>
+            <dt>L</dt><dd>物件標籤開關</dd>
+            <dt>T</dt><dd>TCP 軌跡開關</dd>
+            <dt>[ ]</dt><dd>回放：上一個／下一個失敗事件（執行結束後）</dd>
+          </dl>
+          <small>輸入框取得焦點時不觸發</small>
+        </details>
       </div>
     </div>
 

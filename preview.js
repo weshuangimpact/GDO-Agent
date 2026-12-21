@@ -1,4 +1,4 @@
-// GDO 3D 動態沙盒（試用版 v5.0）— 幾何預覽與物理驗證
+// GDO 3D 動態沙盒（試用版 v5.0.1）— 幾何預覽與物理驗證
 // three 0.170 + cannon-es 0.20（皆由 vendor/ 在本機載入，不連外部 CDN）
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -152,6 +152,7 @@ let stepMode = false;
 let runToken = 0;
 let btData = null;
 let goalSpec = null;   // 主程式帶入的語意目標 { goal, clauses }（BT 的 _goal 欄位）
+let trialInfo = null;  // 主程式帶入的試用版標示 { sample_bt }（BT 的 _trial 欄位；只影響顯示，不影響預檢與物理）
 let tasks = [];               // 解析後的任務
 let curTask = -1;
 let curPhase = -1;
@@ -519,7 +520,7 @@ async function loadInitialBT() {
     const raw = localStorage.getItem('gdo_candidate_bt');
     if (raw) bt = JSON.parse(raw);
   } catch { bt = null; }
-  return bt || defaultBTData();
+  return bt || { ...defaultBTData(), _trial: { sample_bt: true } };   // 直接開啟沙盒：內建預設範例
 }
 
 // ======================================================================
@@ -845,6 +846,7 @@ async function finishRun() {
     goal_clauses: clauses,
     goal_result: goalResult,
     static_check: check ? { errors: check.errors, warnings: check.warnings, findings: check.items.filter((x) => x.level !== 'ok').map((x) => ({ level: x.level, task: x.task, rule: x.rule, text: x.text })) } : null,
+    ...(trialInfo && trialInfo.sample_bt ? { trial_note: TRIAL_NOTE } : {}),
   };
   setMode('done');
   renderReport();
@@ -852,7 +854,7 @@ async function finishRun() {
   renderReplayBar();
   logEvent(`全部結束：${verdict}（成功 ${success}/${tasks.length}，碰撞 ${collisions}）`, verdict === 'PASS' ? 'ok' : 'hit');
   toast(verdict === 'PASS' ? `✔ 全部完成 — PASS` : `全部完成 — FAIL（成功 ${success}/${tasks.length}，碰撞 ${collisions}）`, verdict !== 'PASS');
-  try { localStorage.setItem('gdo_sandbox_result', JSON.stringify({ ...report.summary, ts: report.generated_at, bt_sha256: report.bt_sha256 })); } catch {}
+  try { localStorage.setItem('gdo_sandbox_result', JSON.stringify({ ...report.summary, ts: report.generated_at, bt_sha256: report.bt_sha256, sample_bt: !!(trialInfo && trialInfo.sample_bt) })); } catch {}
 }
 
 // ======================================================================
@@ -909,6 +911,7 @@ function resetScene() {
   showBtWarnings(parsed.warnings, `已載入 ${tasks.length} 個任務。`);
   check = staticCheck(btData);
   renderCheck();
+  renderTrialStrip();
   buildMarkers();
   setMode('idle');
   renderAll();
@@ -919,6 +922,23 @@ function resetScene() {
 // UI
 // ======================================================================
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+// JSON 解析錯誤：中文說明＋行列位置，原始英文訊息放括號
+function jsonErrorText(text, err) {
+  const raw = String(err.message || err).replace(/\s*\(line \d+ column \d+\)/, '').replace(/ in JSON at position \d+/, '');
+  let where = '';
+  const m = /position (\d+)/.exec(err.message), lc = /line (\d+) column (\d+)/.exec(err.message);
+  if (m) { const pre = text.slice(0, Number(m[1])).split('\n'); where = `第 ${pre.length} 行第 ${pre[pre.length - 1].length + 1} 欄：`; }
+  else if (lc) where = `第 ${lc[1]} 行第 ${lc[2]} 欄：`;
+  let zh = 'JSON 語法錯誤';
+  if (/Unexpected end of JSON input|Unterminated string/i.test(raw)) zh = 'JSON 不完整：可能缺少結尾的括號或引號';
+  else if (/Expected property name|Expected double-quoted property name/i.test(raw)) zh = '這裡應該是以雙引號包住的欄位名稱（常見原因：多了一個逗號）';
+  else if (/Expected ',' or '}'/i.test(raw)) zh = '缺少逗號或右大括號 }';
+  else if (/Expected ',' or ']'/i.test(raw)) zh = '缺少逗號或右中括號 ]';
+  else if (/Bad control character/i.test(raw)) zh = '字串中有不允許的控制字元（例如未跳脫的換行）';
+  else if (/Unexpected non-whitespace character after JSON/i.test(raw)) zh = 'JSON 結束後還有多餘的內容';
+  else if (/Unexpected token|Unexpected character/i.test(raw)) zh = '這裡出現不預期的字元（常見原因：單引號、註解或少了引號）';
+  return `${where}${zh}（${raw}）`;
+}
 
 let toastTimer = 0;
 function toast(msg, bad = false) {
@@ -952,7 +972,7 @@ function renderSummary() {
   const col = tasks.reduce((s, t) => s + t.collisions.length, 0);
   const time = report ? report.summary.total_time_s : mode === 'idle' ? 0 : simTime - runStart;
   $('summaryStrip').innerHTML = [
-    ['任務數', total], ['成功', `${success}/${total}`], ['碰撞', col], ['總時間', `${time.toFixed(1)} s`],
+    ['任務數', total], ['成功', `${success}/${total}`], ['碰撞', col], ['排程總時間', `${time.toFixed(1)} s`],
   ].map(([k, v]) => `<div class="kpi"><span>${k}</span><b>${v}</b></div>`).join('');
 }
 
@@ -968,7 +988,7 @@ function renderTasks() {
     const preChip = pre.length ? `<span class="pre ${preErr ? 'err' : ''}" title="${escapeHtml(pre.map((x) => x.text).join('\n'))}">預檢 ${preErr ? '✖' : '⚠'} ${pre.map((x) => x.rule).join('/')}</span>` : '';
     return `<li class="${cardCls}" data-i="${i}">
       <div class="row1"><span class="idx">#${i + 1}</span><span class="tgt">${escapeHtml(t.target || '(空白)')}</span><span class="st ${st.cls}">${st.text}</span></div>
-      <div class="meta"><span>週期 ${cyc}</span><span>放置誤差 ${err}</span><span>碰撞 ${t.collisions.length}</span><span>放置 (${t.drop.map((v) => v.toFixed(2)).join(', ')})</span>${preChip}</div>
+      <div class="meta"><span>任務週期 ${cyc}</span><span>放置誤差 ${err}</span><span>碰撞 ${t.collisions.length}</span><span>放置 (${t.drop.map((v) => v.toFixed(2)).join(', ')})</span>${preChip}</div>
       <div class="bar" style="width:${Math.round((t.progress || 0) * 100)}%"></div>
     </li>`;
   }).join('');
@@ -994,20 +1014,24 @@ function updateStateChip() {
   else if (mode === 'done') cls = report && report.summary.verdict === 'PASS' ? 'ok' : 'bad';
   chip.className = 'state-chip ' + cls;
   $('stateText').textContent = stateText();
+  if (!report) renderReport();
 }
 
 function updatePlayButton() {
   const b = $('btnPlay');
   const running = mode === 'run';
-  b.querySelector('.ico').textContent = running ? '⏸' : '▶';
-  b.querySelector('.lbl').textContent = running ? '暫停' : mode === 'pause' ? '繼續' : mode === 'done' ? '重新執行' : '執行排程';
+  b.querySelector('.ico').textContent = running ? '⏸' : mode === 'done' ? '■' : '▶';
+  b.querySelector('.lbl').textContent = running ? '暫停' : mode === 'pause' ? '繼續' : mode === 'done' ? '已結束（重新執行）' : '執行排程';
+  b.title = mode === 'done' ? '已結束；按此重置並重新執行 (Space)' : '執行 / 暫停 (Space)';
 }
 
 function renderReport() {
   const box = $('verdictBox'), badge = $('reportBadge');
   if (!report) {
-    box.className = 'verdict';
-    box.innerHTML = '尚未執行';
+    const live = mode === 'run' || mode === 'pause';
+    box.className = 'verdict' + (live ? ' live' : '');
+    const n = Math.min(tasks.length, Math.max(1, curTask + 1));
+    box.innerHTML = live ? `${mode === 'run' ? '執行中' : '已暫停'}（目前第 ${curTask >= 0 ? n : tasks.filter((t) => t.status !== 'pending').length || 1}／${tasks.length} 個任務）<small>執行結束後產生驗證報告</small>` : '尚未執行';
     badge.className = 'badge'; badge.textContent = '';
     $('reportPre').textContent = '';
     $('btnExport').disabled = true;
@@ -1028,8 +1052,9 @@ function renderReport() {
   const ICON = { pass: '✔', fail: '✘', pending: '⏳' };
   const goalBlock = gr
     ? `<div class="vgoal ${gr.met === gr.total ? 'ok' : 'bad'}"><div class="vgh">目標達成對照 ${gr.met}/${gr.total} ${gr.met === gr.total ? '✔' : '✘'}</div>${report.goal ? `<div class="vgt">「${escapeHtml(report.goal)}」</div>` : ''}${gr.items.map((x) => `<div class="vg ${x.status}"><i>${ICON[x.status]}</i><span><b>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</b><small>${escapeHtml(x.evidence)}</small></span></div>`).join('')}</div>`
-    : report.goal ? `<div class="vgoal none"><div class="vgh">目標達成對照：未拆解</div><div class="vgt">「${escapeHtml(report.goal)}」</div></div>` : '';
-  box.innerHTML = `${s.verdict}<small>成功 ${s.success}/${s.total} · 碰撞 ${s.collisions} · 模擬時間 ${s.total_time_s} s</small>${goalBlock}<div class="vtasks">${lines}</div>${scLine}`;
+    : report.goal ? `<div class="vgoal none"><div class="vgh">目標未拆解，無法對照</div><div class="vgt">「${escapeHtml(report.goal)}」</div></div>` : '';
+  const trialLine = report.trial_note ? `<div class="vtrial">${escapeHtml(report.trial_note)}</div>` : '';
+  box.innerHTML = `${s.verdict}<small>成功 ${s.success}/${s.total} · 碰撞 ${s.collisions} · 排程總時間 ${s.total_time_s} s</small>${trialLine}${goalBlock}<div class="vtasks">${lines}</div>${scLine}`;
   badge.className = 'badge ' + (pass ? 'pass' : 'fail');
   badge.textContent = s.verdict;
   $('reportPre').textContent = JSON.stringify(report, null, 2);
@@ -1054,7 +1079,7 @@ function updateGoalBar() {
   goalBar.hidden = false;
   const ICON = { pass: '✔', fail: '✘', pending: '…' };
   goalBar.innerHTML = `<div class="gb-goal"><span>🎯 語意目標</span>「${escapeHtml(goalSpec.goal || '')}」${res ? `<b class="${res.met === res.total ? 'ok' : ''}">${res.met}/${res.total}</b>` : ''}</div>`
-    + (res ? `<div class="gb-cl">${res.items.map((x) => `<span class="${x.status}" title="${escapeHtml(x.evidence)}"><i>${ICON[x.status]}</i>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</span>`).join('')}</div>` : '<div class="gb-cl"><span class="pending">未拆解</span></div>');
+    + (res ? `<div class="gb-cl">${res.items.map((x) => `<span class="${x.status}" title="${escapeHtml(x.evidence)}"><i>${ICON[x.status]}</i>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</span>`).join('')}</div>` : '<div class="gb-cl"><span class="pending">目標未拆解，無法對照</span></div>');
 }
 
 function renderObjChips() {
@@ -1124,6 +1149,8 @@ function frame(now) {
       seekReplay(t1, true);
       if (t1 >= end) { replay.playing = false; renderReplayBar(); }
     }
+  } else if (mode === 'done') {
+    liveClock += dtReal;   // 執行結束：結果已定，模擬時間不再前進（SIM t 停止）
   } else if (!paused) {
     liveClock += dtReal;
     acc += dtReal * speed;
@@ -1180,6 +1207,36 @@ function frame(now) {
   if (now - hudT > 80) { hudT = now; updateHud(); }
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
+  declutterLabels();
+}
+
+// 物件標籤去重疊：依螢幕位置由下往上排，與已放好的標籤重疊就往上錯開（只改 CSS 位移，不影響物理與結果）
+function declutterLabels() {
+  if (labelRenderer.domElement.style.display === 'none') return;
+  const els = [];
+  for (const k in objects) els.push(objects[k].label.element);
+  for (const g of dropMarks) g.traverse((o) => { if (o.isCSS2DObject) els.push(o.element); });
+  const items = [];
+  for (const e of els) {
+    if (!e.isConnected || e.style.display === 'none') continue;
+    const prev = parseFloat(e.style.marginTop) || 0;
+    const r = e.getBoundingClientRect();
+    items.push({ e, prev, l: r.left, r: r.right, t: r.top - prev, b: r.bottom - prev });
+  }
+  items.sort((a, b) => b.b - a.b);
+  const placed = [];
+  for (const it of items) {
+    let shift = 0;
+    for (let guard = 0; guard < 24; guard++) {
+      const hit = placed.find((p) => it.l < p.r && it.r > p.l && it.t - shift < p.b && it.b - shift > p.t);
+      if (!hit) break;
+      shift = it.b - hit.t + 2;
+    }
+    placed.push({ l: it.l, r: it.r, t: it.t - shift, b: it.b - shift });
+    const v = shift ? `${-shift}px` : '';
+    if (it.e.style.marginTop !== v) it.e.style.marginTop = v;
+    it.e.classList.toggle('shifted', shift > 0);
+  }
 }
 
 const _ref = new THREE.Vector3(), _bq = new THREE.Quaternion();
@@ -1200,7 +1257,8 @@ function updateHud() {
   $('hudY').textContent = grip.pos.y.toFixed(3);
   $('hudZ').textContent = grip.pos.z.toFixed(3);
   $('hudGrip').textContent = `${Math.round(gripOpen * 2000)} mm`;
-  $('hudT').textContent = replay ? `⏪ ${replay.t.toFixed(2)} s` : `${simTime.toFixed(2)} s`;
+  // SIM t＝本次排程開始後的模擬時間（待機時為 0；結束後停在排程總時間）
+  $('hudT').textContent = replay ? `⏪ ${replay.t.toFixed(2)} s` : mode === 'idle' ? '0.00 s' : `${(report ? report.summary.total_time_s : simTime - runStart).toFixed(2)} s`;
   $('hudFps').textContent = fpsShown ? fpsShown.toFixed(0) : '–';
   if (mode === 'run' || mode === 'pause') {
     if (mode === 'run') renderSummary();
@@ -1265,9 +1323,20 @@ $('objChips').addEventListener('click', (e) => {
   ta.selectionStart = ta.selectionEnd = s + id.length;
 });
 
+const TRIAL_NOTE = '此結果針對內建範例任務，不代表已完成你輸入的目標。';
+const stripMeta = (bt) => JSON.stringify(bt && typeof bt === 'object' ? Object.fromEntries(Object.entries(bt).filter(([k]) => !k.startsWith('_'))) : bt);
+function renderTrialStrip() {
+  const el = $('trialStrip');
+  const lines = [];
+  if (check && check.errors) lines.push('<span class="fail">此 BT 未通過模擬前預檢，以下為失敗示範。</span>');
+  if (trialInfo && trialInfo.sample_bt) lines.push(escapeHtml(TRIAL_NOTE));
+  el.innerHTML = lines.map((l) => `<span>${l}</span>`).join('');
+  el.hidden = !lines.length;
+}
 function applyBT(bt, source) {
   btData = bt;
   goalSpec = bt && bt._goal && typeof bt._goal === 'object' ? bt._goal : null;
+  trialInfo = bt && bt._trial && typeof bt._trial === 'object' ? bt._trial : null;
   $('btInput').value = JSON.stringify(bt, null, 2);
   resetScene();
   const unknown = tasks.filter((t) => t.skip).length;
@@ -1278,10 +1347,11 @@ $('btnApply').addEventListener('click', () => {
   let parsed;
   try { parsed = JSON.parse($('btInput').value); } catch (e) {
     $('btMsg').className = 'msg err';
-    $('btMsg').textContent = 'JSON 解析失敗：' + e.message;
+    $('btMsg').textContent = 'JSON 解析失敗：' + jsonErrorText($('btInput').value, e);
     return;
   }
   if (!parsed || typeof parsed !== 'object') { $('btMsg').className = 'msg err'; $('btMsg').textContent = '格式錯誤：需為 JSON 物件。'; return; }
+  if (stripMeta(parsed) !== stripMeta(btData)) parsed._trial = { ...(parsed._trial || {}), sample_bt: false };   // 手動改過任務 → 不再是內建範例
   try { localStorage.setItem('gdo_candidate_bt', JSON.stringify(parsed)); } catch {}
   applyBT(parsed, '手動');
   if (!$('btMsg').classList.contains('warn')) $('btMsg').textContent = `已套用，共 ${tasks.length} 個任務。按「執行排程」開始。`;
@@ -1332,10 +1402,11 @@ async function loadDemo(name) {
     const res = await fetch(`demo/${name}.json`);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const bt = await res.json();
+    bt._trial = { sample_bt: true };   // 內建展示案例
     if (mode === 'run' || mode === 'pause') abortAll();
     applyBT(bt, '展示案例');
     const d = bt._demo || {};
-    toast(`🎬 ${d.title || name}${d.expect ? ` · 預期 ${d.expect}` : ''}`);
+    toast(`🎬 ${d.title || name}`);
     if (d.note) logEvent(`展示說明：${d.note}`);
   } catch (e) {
     toast('展示檔載入失敗：' + e.message, true);
@@ -1488,6 +1559,8 @@ window.__gdo = {
   fps: () => fpsShown,
   get check() { return check; },
   get goal() { return goalSpec; },
+  get trial() { return trialInfo; },
+  labelOverlaps: () => { const rs = [...document.querySelectorAll('.lbl3d')].filter((e) => e.isConnected && e.style.display !== 'none').map((e) => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) { const a = rs[i], b = rs[j]; if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) n++; } return { labels: rs.length, overlaps: n }; },
   goalStatus: () => { const c = goalSpec && goalSpec.clauses; return c && c.length ? evalGoal(c, tasks, mode === 'done', report ? report.summary.total_time_s : simTime - runStart) : null; },
   replay: {
     get state() { return replay ? { t: replay.t, playing: replay.playing, end: rpEnd(), marks: rec.marks.map((m) => ({ ...m })) } : null; },
@@ -1504,6 +1577,7 @@ onResize();
 { const sp = Number(new URLSearchParams(location.search).get('speed')); if ([0.5, 1, 2, 4].includes(sp)) setSpeed(sp); }
 btData = await loadInitialBT();
 goalSpec = btData && btData._goal && typeof btData._goal === 'object' ? btData._goal : null;
+trialInfo = btData && btData._trial && typeof btData._trial === 'object' ? btData._trial : null;
 $('btInput').value = JSON.stringify(btData, null, 2);
 resetScene();
 requestAnimationFrame(raf);
