@@ -2,7 +2,7 @@
 // 概念參考：AIRLab-POLIMI/BTGenBot 的 bt_validator（先做靜態檢查，再進模擬）。程式為 GDO 自行實作。
 // 主程式（index.html）與 3D 沙盒（preview.js）共用同一份規則。
 // v5.1：BT 帶 _scene（scene.js 格式）時改用該場景的物件與桌面；沒有 _scene 時使用下方內建場景，規則與 v5.0.1 相同。
-import { normalizeScene, objectAABB, containerArea, TABLE_TOP } from './scene.js';
+import { normalizeScene, objectAABB, containerArea, supportArea, graspHint, dropHint, tableDropY, TABLE_TOP, WORKSPACE } from './scene.js';
 
 // 初始場景：物件參考點與包圍盒（與 preview.js 的 OBJECT_DEFS 一致，於沙盒實測取得）
 export const SCENE = {
@@ -128,7 +128,8 @@ export function staticCheck(bt) {
   const WALLS = env.walls, sceneMode = !!env.scene;
   const kindOf = (id) => (env.scene ? (env.scene.objects.find((o) => o.id === id) || {}).kind : null);
   const items = [];
-  const add = (level, task, rule, text) => items.push({ level, task, rule, text });
+  // 同一個問題只列一次（托盤由底板＋四面壁組成，同一個托盤的多個部件會產生相同訊息）
+  const add = (level, task, rule, text) => { if (!items.some((x) => x.level === level && x.text === text)) items.push({ level, task, rule, text }); };
   if (!bt || typeof bt !== 'object' || Array.isArray(bt)) {
     add('err', null, '結構', 'BT 必須是 JSON 物件');
     return finish(items, 0);
@@ -236,6 +237,17 @@ export function staticCheck(bt) {
           for (const [wname, w] of Object.entries(WALLS)) if (overlap(bb, w)) pHits.push(`${pname}↔${wname}`);
         }
         if (pHits.length) add('err', k, '干涉', `任務 #${k} ${id}：放置時 ${[...new Set(pHits)].join('、')} 會碰撞 → 提高 drop_xyz 的 y 或換放置點`);
+        // 放到方塊上（placed_on）：放置點中心在某個方塊頂面範圍內 → 以頂面為落點，物件須完全在頂面範圍內
+        if (!cid) {
+          const sid = Object.keys(scene).find((s2) => s2 !== id && kindOf(s2) === 'box' && cxz[0] > scene[s2].lo[0] && cxz[0] < scene[s2].hi[0] && cxz[1] > scene[s2].lo[2] && cxz[1] < scene[s2].hi[2]);
+          if (sid) {
+            const sb = scene[sid];
+            floor = sb.hi[1];
+            if (lo[0] < sb.lo[0] - 0.005 || hi[0] > sb.hi[0] + 0.005 || lo[2] < sb.lo[2] - 0.005 || hi[2] > sb.hi[2] + 0.005) add('err', k, '放置點', `任務 #${k}：${id} 放到 ${sid} 上時超出頂面範圍（物件太大或放置點太靠邊）`);
+            else add('ok', k, '放置點', `任務 #${k}：${id} 放在 ${sid} 的頂面上`);
+            if (lo[1] < sb.hi[1] + 0.005) add('err', k, '放置點', `任務 #${k}：放開時 ${id} 底部 y=${+lo[1].toFixed(3)} 低於 ${sid} 頂面 ${+sb.hi[1].toFixed(3)} m → 會撞到 ${sid}，請提高 drop_xyz 的 y`);
+          }
+        }
       }
       const dy = floor - lo[1];
       lo[1] += dy; hi[1] += dy;
@@ -245,6 +257,77 @@ export function staticCheck(bt) {
     }
   });
   return finish(items, nodes.length);
+}
+
+// ---------------------------------------------------------------- 程式計算的建議抓取點與放置點
+// 每一個建議都先用 staticCheck 驗過（與預檢同一套規則），保證「程式自己算的建議值」不會被自己的預檢判錯。
+const GRID = [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7], [0.3, 0.3], [0.7, 0.7], [0.3, 0.7], [0.7, 0.3]];
+const wrapBT = (leaves, scene) => ({ Action: 'Sequence', Nodes: leaves.map((l) => ({ Node: 'Sequence', Nodes: [l] })), _scene: scene });
+const errsOf = (bt) => staticCheck(bt).items.filter((x) => x.level === 'err');
+const GRASP_RULES = ['抓取點', '偏移', '碰撞', '干涉', 'Target', '參數'];
+/** 放置點候選：托盤／方塊頂面內的格點；桌面時為空位格點；內建場景回傳 [] */
+function dropCandidates(o, dest, rot, scene) {
+  if (dest) return GRID.map((at) => dropHint(o, dest, rot, at)).filter(Boolean);
+  if (!scene) return [];
+  const y = tableDropY(o, rot), out = [];
+  const [W, D] = WORKSPACE.size;
+  for (const fz of [0.15, 0.85, 0.5, 0.3, 0.7]) for (const fx of [0.15, 0.85, 0.3, 0.7, 0.5]) out.push([+(-W / 2 + W * fx).toFixed(3), y, +(-D / 2 + D * fz).toFixed(3)]);
+  return out;
+}
+/**
+ * 依搬移清單算出整棵行為樹：moves = [{ object, destination（托盤／方塊 id，或 null＝桌面空位）}]
+ * 每一步都試兩種夾爪方向與多個放置點，挑第一個讓「到目前為止的整棵樹」通過 staticCheck 的組合。
+ * 回傳 { ok, bt, problems: [文字] }；做不到的步驟列在 problems，該步驟不放進行為樹。
+ */
+export function suggestBT(scene, moves) {
+  const leaves = [], problems = [];
+  for (const mv of moves || []) {
+    const o = scene.objects.find((x) => x.id === mv.object);
+    const dest = mv.destination ? scene.objects.find((x) => x.id === mv.destination) : null;
+    if (!o) { problems.push(`場景中沒有 ${mv.object}`); continue; }
+    if (o.kind === 'tray') { problems.push(`${o.label}（${o.id}）是托盤／容器，不能搬`); continue; }
+    if (mv.destination && !supportArea(dest)) { problems.push(`${mv.destination} 不是托盤或方塊，程式無法計算放在它上面的位置`); continue; }
+    const pref = graspHint(o).rot_euler, rots = [pref, pref[1] ? [0, 0, 0] : [0, 1.57, 0]];
+    let found = null, best = null;
+    for (const rot of rots) {
+      const g = graspHint(o, rot);
+      for (const drop of dropCandidates(o, dest, rot, scene)) {
+        const leaf = { Node: 'FindGraspPoint', Target: o.id, offset_xyz: g.offset_xyz, rot_euler: rot, drop_xyz: drop };
+        const errs = errsOf(wrapBT([...leaves, leaf], scene)).filter((e) => e.task === leaves.length + 1 || e.task === null);
+        if (!errs.length) { found = leaf; break; }
+        if (!best || errs.length < best.length) best = errs;
+      }
+      if (found) break;
+    }
+    if (found) leaves.push(found);
+    else {
+      const grasp = best && best.every((e) => GRASP_RULES.includes(e.rule) && !/放置/.test(e.text));
+      problems.push(grasp ? `「${o.label}」（${o.id}）夾爪無法夾取：${best[0].text}` : `「${o.label}」（${o.id}）${dest ? `放不進／放不上「${dest.label}」` : '在桌面上找不到空位放置'}：${best ? best[0].text : ''}`);
+    }
+  }
+  const bt = wrapBT(leaves, scene);
+  delete bt._scene;
+  return { ok: !problems.length && leaves.length > 0, bt, problems };
+}
+/**
+ * 物件本身能不能夾（只看物件與桌面，不看鄰近物件）：回傳 { id: 原因 }，可夾的物件不列出。
+ * 原因用於 Step 1 標示「此物件太薄／太大，夾爪無法夾取」。
+ */
+export function ungraspable(scene) {
+  const out = {};
+  for (const o of scene.objects) {
+    if (o.kind === 'tray' || o.kind === 't_assembly') continue;
+    const solo = { workspace: scene.workspace, objects: [{ ...o, pos: [0, 0] }] };
+    const okRot = [graspHint(o).rot_euler, [0, 0, 0], [0, 1.57, 0]].some((rot) => {
+      const g = graspHint(solo.objects[0], rot);
+      return !errsOf(wrapBT([{ Node: 'FindGraspPoint', Target: o.id, offset_xyz: g.offset_xyz, rot_euler: rot, drop_xyz: [0.9, 0.15, 0] }], solo)).length;
+    });
+    if (!okRot) {
+      const b = objectAABB(o), w = Math.min(b.hi[0] - b.lo[0], b.hi[2] - b.lo[2]);
+      out[o.id] = w > 0.4 ? `此物件太大（最窄 ${cm(w)}），夾爪無法夾取` : `此物件太薄或太小，夾爪無法夾取`;
+    }
+  }
+  return out;
 }
 
 function finish(items, tasks) {

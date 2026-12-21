@@ -1,4 +1,4 @@
-// GDO 3D 動態沙盒（試用版 v5.1.0）— 幾何預覽與物理驗證
+// GDO 3D 動態沙盒（試用版 v5.2.0）— 幾何預覽與物理驗證
 // three 0.170 + cannon-es 0.20（皆由 vendor/ 在本機載入，不連外部 CDN）
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -6,8 +6,8 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
 import { staticCheck, graspOffset } from './bt_check.js';
-import { evalGoal } from './goal_check.js';
-import { normalizeScene, containerArea, TRAY_WALL, TABLE_TOP } from './scene.js';
+import { evalGoal, goalSummary } from './goal_check.js';
+import { normalizeScene, containerArea, supportArea, TRAY_WALL, TABLE_TOP } from './scene.js';
 
 // ======================================================================
 // 常數
@@ -428,7 +428,15 @@ function goalCtx() {
     if (i) moved[k] = +Math.hypot(p.x - i[0], p.y - i[1], p.z - i[2]).toFixed(4);
     if (objects[k].def.label) labels[k] = objects[k].def.label;
   }
-  return { moved, final, labels, containers: containerAreas };
+  // 放在上面（placed_on）的判定範圍：方塊頂面／托盤可放置區域（依場景初始位置）
+  const supports = {};
+  if (sceneDef) for (const o of sceneDef.objects) { const a = supportArea(o); if (a) supports[o.id] = a; }
+  // 沙盒 FAIL（碰撞或任務失敗）或預檢未通過 → 目標不算全部達成（v5.2：修正「沙盒 FAIL 卻顯示目標全部達成」）
+  const nCol = tasks.reduce((a, t) => a + t.collisions.length, 0);
+  const nBad = tasks.filter((t) => ['miss', 'skip', 'offset'].includes(t.status)).length;
+  const runFailed = nCol ? `碰撞 ${nCol} 次` : nBad ? `${nBad} 個任務未成功` : '';
+  const unverifiable = goalSpec && Array.isArray(goalSpec.unverifiable) ? goalSpec.unverifiable : [];
+  return { moved, final, labels, containers: containerAreas, supports, runFailed, precheckFailed: !!(check && check.errors), unverifiable };
 }
 
 function buildGripper() {
@@ -964,6 +972,7 @@ async function finishRun() {
   const verdict = tasks.length > 0 && success === tasks.length && collisions === 0 ? 'PASS' : 'FAIL';
   const clauses = goalSpec && Array.isArray(goalSpec.clauses) && goalSpec.clauses.length ? goalSpec.clauses : null;
   const ctx = goalCtx();
+  if (verdict === 'FAIL' && !ctx.runFailed) ctx.runFailed = tasks.length ? '任務未全部成功' : '沒有任務';
   const goalResult = evalGoal(clauses, tasks, true, totalTime, ctx);
   report = {
     gdo_sandbox: '5.0',
@@ -981,7 +990,7 @@ async function finishRun() {
       ...(t.container ? { container: t.container } : {}),
     })),
     ...(sceneDef ? { scene: sceneDef, objects_final: ctx.final, objects_moved_m: ctx.moved } : {}),
-    summary: { total: tasks.length, success, collisions, total_time_s: +totalTime.toFixed(2), verdict, ...(goalResult ? { goal: { met: goalResult.met, total: goalResult.total } } : {}) },
+    summary: { total: tasks.length, success, collisions, total_time_s: +totalTime.toFixed(2), verdict, ...(goalResult ? { goal: { met: goalResult.met, failed: goalResult.failed, unknown: goalResult.unknown, total: goalResult.total, all_met: goalResult.all_met, blocked: goalResult.blocked } } : {}) },
     goal: goalSpec ? goalSpec.goal || null : null,
     goal_clauses: clauses,
     goal_result: goalResult,
@@ -1143,7 +1152,7 @@ function stateText() {
   const n = tasks.length;
   if (mode === 'idle') return 'IDLE · 就緒';
   if (mode === 'done' && replay) return `⏪ 回放 ${replay.t.toFixed(2)} s · ${report ? report.summary.verdict : ''}`;
-  if (mode === 'done') return report ? `${report.summary.verdict} · 成功 ${report.summary.success}/${report.summary.total}${report.goal_result ? ` · 目標 ${report.goal_result.met}/${report.goal_result.total}` : ''}` : 'DONE';
+  if (mode === 'done') return report ? `${report.summary.verdict} · 成功 ${report.summary.success}/${report.summary.total}${report.goal_result ? ` · 目標 達成 ${report.goal_result.met}／未達成 ${report.goal_result.failed}／無法檢查 ${report.goal_result.unknown}` : ''}` : 'DONE';
   const t = tasks[curTask];
   const ph = curPhase >= 0 ? PHASES[curPhase] : '回原點';
   const head = t ? `[${curTask + 1}/${n}] ${ph} ${t.target}` : `${ph}`;
@@ -1155,7 +1164,7 @@ function updateStateChip() {
   let cls = '';
   if (mode === 'run') cls = 'run';
   else if (mode === 'pause') cls = 'pause';
-  else if (mode === 'done') cls = report && report.summary.verdict === 'PASS' && (!report.goal_result || report.goal_result.met === report.goal_result.total) ? 'ok' : 'bad';
+  else if (mode === 'done') cls = report && report.summary.verdict === 'PASS' && (!report.goal_result || report.goal_result.all_met) ? 'ok' : 'bad';
   chip.className = 'state-chip ' + cls;
   $('stateText').textContent = stateText();
   if (!report) renderReport();
@@ -1193,13 +1202,13 @@ function renderReport() {
   const sc = report.static_check;
   const scLine = sc ? `<div class="vcheck ${sc.errors ? 'bad' : sc.warnings ? 'warn' : 'ok'}">靜態預檢：${sc.errors ? `錯誤 ${sc.errors} · ` : ''}${sc.warnings ? `警告 ${sc.warnings}` : '無警告'}${sc.findings.length ? `<ul>${sc.findings.map((f) => `<li>${escapeHtml(f.text)}</li>`).join('')}</ul>` : ''}</div>` : '';
   const gr = report.goal_result;
-  const ICON = { pass: '✔', fail: '✘', pending: '⏳' };
+  const ICON = { pass: '✔', fail: '✘', pending: '⏳', unknown: '？' };
   const goalBlock = gr
-    ? `<div class="vgoal ${gr.met === gr.total ? 'ok' : 'bad'}"><div class="vgh">目標達成對照 ${gr.met}/${gr.total} ${gr.met === gr.total ? '✔' : '✘'}</div>${report.goal ? `<div class="vgt">「${escapeHtml(report.goal)}」</div>` : ''}${gr.items.map((x) => `<div class="vg ${x.status}"><i>${ICON[x.status]}</i><span><b>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</b><small>${escapeHtml(x.evidence)}</small></span></div>`).join('')}</div>`
+    ? `<div class="vgoal ${gr.all_met ? 'ok' : 'bad'}"><div class="vgh">目標達成對照：${escapeHtml(goalSummary(gr))} ${gr.all_met ? '✔' : '✘'}</div>${report.goal ? `<div class="vgt">「${escapeHtml(report.goal)}」</div>` : ''}${gr.items.map((x) => `<div class="vg ${x.status}"><i>${ICON[x.status]}</i><span><b>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</b><small>${escapeHtml(x.evidence)}</small></span></div>`).join('')}</div>`
     : report.goal ? `<div class="vgoal none"><div class="vgh">目標未拆解，無法對照</div><div class="vgt">「${escapeHtml(report.goal)}」</div></div>` : '';
   const trialLine = report.trial_note ? `<div class="vtrial">${escapeHtml(report.trial_note)}</div>` : '';
-  const goalAll = gr && gr.met === gr.total;
-  const goalLine = gr ? `<div class="vgline ${goalAll ? 'ok' : 'bad'}">目標 ${gr.met}/${gr.total} 達成${goalAll ? '' : '（未全部達成）'}<small>「行為樹 PASS／FAIL」表示行為樹能否執行；「目標」表示有沒有完成使用者的目標</small></div>` : '';
+  const goalAll = gr && gr.all_met;
+  const goalLine = gr ? `<div class="vgline ${goalAll ? 'ok' : 'bad'}">目標 ${goalAll ? `全部達成（${gr.met}/${gr.total}）` : `未全部達成：${escapeHtml(goalSummary(gr))}`}<small>「行為樹 PASS／FAIL」表示行為樹能否執行；「目標」表示有沒有完成使用者的目標</small></div>` : '';
   const simNote = report.scene ? '<div class="vtrial">沙盒以簡化形狀與單張照片估計的位置進行，結果僅供評估行為樹的可行性，不代表實機結果。</div>' : '';
   box.innerHTML = `${gr ? '行為樹 ' : ''}${s.verdict}<small>成功 ${s.success}/${s.total} · 碰撞 ${s.collisions} · 排程總時間 ${s.total_time_s} s</small>${goalLine}${trialLine}${simNote}${goalBlock}<div class="vtasks">${lines}</div>${scLine}`;
   badge.className = 'badge ' + (pass ? 'pass' : 'fail');
@@ -1219,13 +1228,14 @@ function updateGoalBar() {
   if (!goalBar.parentNode) $('toast').parentNode.appendChild(goalBar);
   if (!goalSpec || (!clauses && !goalSpec.goal)) { if (!goalBar.hidden) { goalBar.hidden = true; goalSig = ''; } return; }
   const done = mode === 'done';
-  const res = clauses ? evalGoal(clauses, tasks, done, report ? report.summary.total_time_s : simTime - runStart, goalCtx()) : null;
+  const gctx = goalCtx();
+  const res = clauses || gctx.unverifiable.length ? evalGoal(clauses, tasks, done, report ? report.summary.total_time_s : simTime - runStart, gctx) : null;
   const sig = JSON.stringify([goalSpec.goal, res && res.items.map((x) => x.status)]);
   if (sig === goalSig && !goalBar.hidden) return;
   goalSig = sig;
   goalBar.hidden = false;
-  const ICON = { pass: '✔', fail: '✘', pending: '…' };
-  goalBar.innerHTML = `<div class="gb-goal"><span>🎯 語意目標</span>「${escapeHtml(goalSpec.goal || '')}」${res ? `<b class="${res.met === res.total ? 'ok' : ''}">${res.met}/${res.total}</b>` : ''}</div>`
+  const ICON = { pass: '✔', fail: '✘', pending: '…', unknown: '？' };
+  goalBar.innerHTML = `<div class="gb-goal"><span>🎯 語意目標</span>「${escapeHtml(goalSpec.goal || '')}」${res ? `<b class="${res.all_met ? 'ok' : ''}" title="${escapeHtml(goalSummary(res))}">達成 ${res.met}／未達成 ${res.failed}／無法檢查 ${res.unknown}</b>` : ''}</div>`
     + (res ? `<div class="gb-cl">${res.items.map((x) => `<span class="${x.status}" title="${escapeHtml(x.evidence)}"><i>${ICON[x.status]}</i>${escapeHtml(x.id)} ${escapeHtml(x.clause)}</span>`).join('')}</div>` : '<div class="gb-cl"><span class="pending">目標未拆解，無法對照</span></div>');
 }
 
@@ -1258,8 +1268,20 @@ let camTween = null;
 function tweenCamera(pos, tgt, dur = 0.6) {
   camTween = { t0: clockNow(), dur: dur * 1000, p0: camera.position.clone(), p1: new THREE.Vector3(...pos), c0: controls.target.clone(), c1: new THREE.Vector3(...tgt) };
 }
-function setCam(name) {
+// v5.2：俯視／正視／側視依場景範圍與視窗比例自動縮放（原本固定距離，寬螢幕時場景顯得太小）
+function fitCam(name) {
   const c = CAMS[name];
+  if (!c || name === 'iso') return c;
+  const W = 1.24, D = 0.94, H = 0.55;                 // 桌面／料箱範圍（公尺）與主要物件高度
+  const vt = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), asp = Math.max(0.3, camera.aspect || 1), m = 1.12;
+  const need = (horiz, vert) => Math.max(vert / 2 / vt, horiz / 2 / (vt * asp)) * m;
+  if (name === 'top') return { pos: [0, need(W, D) + 0.1, 0.001], tgt: [0, 0, 0] };
+  if (name === 'front') { const d = need(W, H) + D / 2; return { pos: [0, 0.3 + d * 0.12, d], tgt: [0, 0.25, 0] }; }
+  if (name === 'side') { const d = need(D, H) + W / 2; return { pos: [d, 0.3 + d * 0.12, 0], tgt: [0, 0.25, 0] }; }
+  return c;
+}
+function setCam(name) {
+  const c = fitCam(name);
   if (!c) return;
   document.querySelectorAll('#camSeg button').forEach((b) => b.classList.toggle('on', b.dataset.cam === name));
   tweenCamera(c.pos, c.tgt);
@@ -1280,9 +1302,11 @@ let fpsAcc = 0, fpsN = 0, fpsShown = 0, fpsT = clockNow();
 let hudT = 0;
 const _v = new THREE.Vector3();
 
+let goalBarT = -1e9;
 function frame(now) {
   now = now ?? clockNow();
-  updateGoalBar();
+  // v5.2：目標條每 0.25 秒更新一次（原本每幀重算目標對照與物件位置）
+  if (now - goalBarT > 250) { goalBarT = now; updateGoalBar(); }
   const dtReal = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   fpsN++;
@@ -1709,7 +1733,7 @@ window.__gdo = {
   get goal() { return goalSpec; },
   get trial() { return trialInfo; },
   labelOverlaps: () => { const rs = [...document.querySelectorAll('.lbl3d')].filter((e) => e.isConnected && e.style.display !== 'none').map((e) => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) { const a = rs[i], b = rs[j]; if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) n++; } return { labels: rs.length, overlaps: n }; },
-  goalStatus: () => { const c = goalSpec && goalSpec.clauses; return c && c.length ? evalGoal(c, tasks, mode === 'done', report ? report.summary.total_time_s : simTime - runStart, goalCtx()) : null; },
+  goalStatus: () => { const c = goalSpec && goalSpec.clauses; const x = goalCtx(); return (c && c.length) || x.unverifiable.length ? evalGoal(c && c.length ? c : null, tasks, mode === 'done', report ? report.summary.total_time_s : simTime - runStart, goalCtx()) : null; },
   get scene() { return sceneDef; },
   goalCtx,
   replay: {

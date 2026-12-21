@@ -204,22 +204,40 @@ export const BUILTIN_DROP_ZONES = [
 // 夾爪：兩指沿夾爪 X 方向閉合，最大半開口 0.25 m；指尖在 TCP 下方 0.025 m，所以 TCP 高度至少要比桌面高 0.025 m 以上。
 export const GRIPPER = { max_half_open_m: 0.25, finger_below_tcp_m: 0.025, clearance_m: 0.02, safe_height_m: 0.7, grasp_margin_m: 0.03 };
 
-/** 建議的抓取姿態：TCP 在物件中心（高度不低於桌面 + 0.05 m），兩指沿物件較窄的水平方向閉合 */
-export function graspHint(o) {
+// 手指底端在 TCP 下方 0.025 m，TCP 至少要在桌面上方 0.035 m（留 1 cm 間隙）；抓取點可高出物件頂端最多 0.03 m（與預檢、沙盒判定相同）
+export const MIN_TCP_Y = TABLE_TOP + 0.035;
+/** 建議的抓取姿態：TCP 在物件中心高度（薄物件時提高到 MIN_TCP_Y，避免手指碰桌面），兩指沿物件較窄的水平方向閉合 */
+export function graspHint(o, rotOverride) {
   const b = objectAABB(o);
   const cy = (b.lo[1] + b.hi[1]) / 2;
-  const y = r3(Math.min(b.hi[1], Math.max(cy, TABLE_TOP + 0.05)));
+  const y = r3(Math.max(cy, MIN_TCP_Y));
   const wx = b.hi[0] - b.lo[0], wz = b.hi[2] - b.lo[2];
-  const rot = wx <= wz ? [0, 0, 0] : [0, 1.57, 0];   // 繞 y 轉 90° → 改沿 z 方向閉合
+  const rot = Array.isArray(rotOverride) ? rotOverride.slice() : wx <= wz ? [0, 0, 0] : [0, 1.57, 0];   // 繞 y 轉 90° → 改沿 z 方向閉合
   return { offset_xyz: [o.pos[0], y, o.pos[1]], rot_euler: rot, grasp_height_above_bottom_m: r3(y - b.lo[1]) };
 }
 
-/** 建議的放置點：放進托盤時取可放置區域中心，高度讓物件底部高於托盤壁頂 1.5 cm */
-export function dropHint(o, container) {
-  const g = graspHint(o);
-  if (container && container.kind === 'tray') {
-    const a = containerArea(container);
-    return [r3((a.lo[0] + a.hi[0]) / 2), r3(a.top + 0.015 + g.grasp_height_above_bottom_m), r3((a.lo[2] + a.hi[2]) / 2)];
-  }
-  return null;
+/**
+ * 可以「放在上面」的範圍（placed_on 用）：方塊取頂面（四周內縮 0.5 cm）；托盤取內側可放置區域。其他形狀回傳 null（無法檢查）。
+ * 回傳 { lo, hi（只看 x、z）, top（放上去後物件底部的高度）, clear（放開時物件底部至少要高於的高度）, container }
+ */
+export const SUPPORT_KINDS = ['box', 'tray'];
+export function supportArea(o) {
+  if (!o) return null;
+  if (o.kind === 'tray') { const a = containerArea(o); return { lo: a.lo, hi: a.hi, top: a.floorTop, clear: a.top, container: true }; }
+  if (o.kind !== 'box') return null;
+  const b = objectAABB(o), m = 0.005;
+  return { lo: [b.lo[0] + m, b.hi[1], b.lo[2] + m], hi: [b.hi[0] - m, b.hi[1], b.hi[2] - m], top: b.hi[1], clear: b.hi[1], container: false };
 }
+
+/**
+ * 建議的放置點：放進托盤或放到方塊上時，取可放置範圍內的點（預設中心；at＝[0–1, 0–1] 為範圍內的相對位置），
+ * 高度讓物件底部高於托盤壁頂／方塊頂面 1.5 cm。其他目的地回傳 null。
+ */
+export function dropHint(o, dest, rot, at = [0.5, 0.5]) {
+  const area = supportArea(dest);
+  if (!area) return null;
+  const g = graspHint(o, rot);
+  return [r3(area.lo[0] + (area.hi[0] - area.lo[0]) * at[0]), r3(area.clear + 0.015 + g.grasp_height_above_bottom_m), r3(area.lo[2] + (area.hi[2] - area.lo[2]) * at[1])];
+}
+/** 放在桌面空位時的放置高度（物件底部離桌面 1.5 cm） */
+export function tableDropY(o, rot) { return r3(TABLE_TOP + 0.015 + graspHint(o, rot).grasp_height_above_bottom_m); }

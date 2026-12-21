@@ -10,20 +10,22 @@
 //   v5.1 新增：placed_in {target, container}（放進托盤／容器）· not_touched {object}（執行期間夾爪與搬運中的物件不得碰觸）
 //              not_moved {object, tolerance_m?}（結束時位移不超過容許值，預設 2 cm）
 
-export const CHECK_TYPES = ['target_placed', 'placed_in', 'not_touched', 'not_moved', 'order_before', 'cycle_time_max', 'no_collision'];
-export const CHECK_LABEL = { target_placed: '放到指定位置', placed_in: '放進容器', not_touched: '不得碰觸', not_moved: '不得移動', order_before: '先後順序', cycle_time_max: '時間上限', no_collision: '全程不碰撞' };
+//   v5.2 新增：placed_on {target, support}（放在某物件頂面上；support 限方塊或托盤，其他形狀為「無法檢查」）
+// 子句狀態：pass 達成 · fail 未達成 · pending 執行中 · unknown 無法檢查（引用場景中找不到的東西、沙盒無法模擬的要求）
+export const CHECK_TYPES = ['target_placed', 'placed_in', 'placed_on', 'not_touched', 'not_moved', 'order_before', 'cycle_time_max', 'no_collision'];
+export const CHECK_LABEL = { target_placed: '放到指定位置', placed_in: '放進容器', placed_on: '放在上面', not_touched: '不得碰觸', not_moved: '不得移動', order_before: '先後順序', cycle_time_max: '時間上限', no_collision: '全程不碰撞' };
 
 /** 子句 check 引用到的物件 id */
 export function clauseObjects(ck) {
   if (!ck || typeof ck !== 'object') return [];
-  return ['target', 'container', 'object', 'before', 'after'].map((k) => ck[k]).filter((v) => typeof v === 'string' && v);
+  return ['target', 'container', 'support', 'object', 'before', 'after'].map((k) => ck[k]).filter((v) => typeof v === 'string' && v);
 }
 
 /** 依 check 自動產生 maps_to（子句 ↔ BT 對應），不依賴模型輸出 */
 export function autoMapsTo(ck) {
   switch (ck && ck.type) {
     case 'target_placed': return [`Target=${ck.target}`, `drop_xyz@${ck.target}`];
-    case 'placed_in': return [`Target=${ck.target}`, `drop_xyz@${ck.target}`];
+    case 'placed_in': case 'placed_on': return [`Target=${ck.target}`, `drop_xyz@${ck.target}`];
     case 'not_touched': case 'not_moved': return ['offset_xyz@*', 'rot_euler@*'];
     case 'order_before': return [`Target=${ck.before}`, `Target=${ck.after}`, 'Sequence'];
     case 'cycle_time_max': return ['Sequence'];
@@ -129,6 +131,18 @@ export function evalClause(clause, tasks, done, totalTime, ctx = {}) {
       if (inside) return r('pass', `${nm(ck.target)} 最終位置在 ${nm(ck.container)} 範圍內`);
       return r(done || t.status ? 'fail' : 'pending', p ? `${nm(ck.target)} 最終位置 (${(p[0] * 100).toFixed(0)}, ${(p[2] * 100).toFixed(0)}) cm 不在 ${nm(ck.container)} 範圍內` : `${nm(ck.target)} 尚未放置`);
     }
+    case 'placed_on': {
+      const t = find(ck.target);
+      if (!t) return r('fail', `BT 中沒有搬移 ${nm(ck.target)}`);
+      const area = ctx.supports && ctx.supports[ck.support];
+      if (!area) return r('unknown', `${nm(ck.support)} 不是方塊或托盤，沙盒無法判定「放在上面」`);
+      if (['miss', 'skip'].includes(t.status)) return r('fail', `${nm(ck.target)} ${t.status === 'miss' ? '夾取失敗' : '任務略過'}`);
+      if (t.status === 'pending' || t.status === 'running') return r(done ? 'fail' : 'pending', `${nm(ck.target)} 尚未放置`);
+      const p = ctx.final && ctx.final[ck.target];
+      const onTop = p && p[0] > area.lo[0] && p[0] < area.hi[0] && p[2] > area.lo[2] && p[2] < area.hi[2] && p[1] > area.top - 0.005;
+      if (onTop) return r('pass', `${nm(ck.target)} 最終停在 ${nm(ck.support)} ${area.container ? '可放置區域' : '頂面'}上`);
+      return r(done || t.status ? 'fail' : 'pending', p ? `${nm(ck.target)} 最終位置 (${(p[0] * 100).toFixed(0)}, ${(p[1] * 100).toFixed(0)}, ${(p[2] * 100).toFixed(0)}) cm 不在 ${nm(ck.support)} 上` : `${nm(ck.target)} 尚未放置`);
+    }
     case 'not_touched': {
       const h = touchedBy(ck.object);
       if (h) return r('fail', `任務 #${h.i + 1} 執行時 ${h.c.a === ck.object ? nm(h.c.b) : nm(h.c.a)} 碰到 ${nm(ck.object)}（${h.c.phase}）`);
@@ -147,8 +161,24 @@ export function evalClause(clause, tasks, done, totalTime, ctx = {}) {
   }
 }
 
-export function evalGoal(clauses, tasks, done, totalTime, ctx) {
-  if (!clauses) return null;
-  const items = clauses.map((c) => evalClause(c, tasks, done, totalTime, ctx));
-  return { met: items.filter((x) => x.status === 'pass').length, total: items.length, items };
+/**
+ * 整體目標對照。ctx.unverifiable = [{ text, reason }]（Step 2 列為無法檢查或場景中找不到的要求）一律計入分母、狀態 unknown。
+ * ctx.runFailed（沙盒 FAIL：碰撞或任務失敗）或 ctx.precheckFailed（預檢未通過）時，不算「全部達成」，blocked 寫明原因。
+ * 回傳 { met, failed, unknown, total, all_met, blocked, items }
+ */
+export function evalGoal(clauses, tasks, done, totalTime, ctx = {}) {
+  const extra = Array.isArray(ctx && ctx.unverifiable) ? ctx.unverifiable : [];
+  if (!clauses && !extra.length) return null;
+  const items = (clauses || []).map((c) => evalClause(c, tasks, done, totalTime, ctx));
+  extra.forEach((u, i) => items.push({ id: `U${i + 1}`, clause: String(u.text || '').slice(0, 80), status: 'unknown', evidence: String(u.reason || '無法檢查').slice(0, 160) }));
+  const met = items.filter((x) => x.status === 'pass').length, failed = items.filter((x) => x.status === 'fail').length, unknown = items.filter((x) => x.status === 'unknown').length;
+  const blocked = ctx && ctx.precheckFailed ? '預檢未通過' : ctx && ctx.runFailed ? `行為樹 FAIL（${ctx.runFailed}）` : '';
+  return { met, failed, unknown, total: items.length, all_met: !!done && met === items.length && !blocked, blocked, items };
+}
+
+/** 目標對照的一行摘要：「達成 a／未達成 b／無法檢查 c（共 m 條）」，有 blocked 時加註不算全部達成 */
+export function goalSummary(g) {
+  if (!g) return '';
+  const f = g.failed ?? (g.total - g.met), u = g.unknown || 0;
+  return `達成 ${g.met}／未達成 ${f}／無法檢查 ${u}（共 ${g.total} 條）${g.blocked ? `；${g.blocked}，目標不算全部達成` : ''}`;
 }
