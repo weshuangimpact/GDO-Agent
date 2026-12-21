@@ -7,8 +7,30 @@
 // maps_to：Target=<物件>（該任務的 FindGraspPoint）、<欄位>@<物件>（該任務的某欄位，如 rot_euler@shaft_top）、
 //          <欄位>@*（每個任務的該欄位）、Sequence（整棵行為樹的執行順序）
 // check.type：target_placed {target} · no_collision · cycle_time_max {seconds} · order_before {before, after}
+//   v5.1 新增：placed_in {target, container}（放進托盤／容器）· not_touched {object}（執行期間夾爪與搬運中的物件不得碰觸）
+//              not_moved {object, tolerance_m?}（結束時位移不超過容許值，預設 2 cm）
 
-export const CHECK_TYPES = ['target_placed', 'no_collision', 'cycle_time_max', 'order_before'];
+export const CHECK_TYPES = ['target_placed', 'placed_in', 'not_touched', 'not_moved', 'order_before', 'cycle_time_max', 'no_collision'];
+export const CHECK_LABEL = { target_placed: '放到指定位置', placed_in: '放進容器', not_touched: '不得碰觸', not_moved: '不得移動', order_before: '先後順序', cycle_time_max: '時間上限', no_collision: '全程不碰撞' };
+
+/** 子句 check 引用到的物件 id */
+export function clauseObjects(ck) {
+  if (!ck || typeof ck !== 'object') return [];
+  return ['target', 'container', 'object', 'before', 'after'].map((k) => ck[k]).filter((v) => typeof v === 'string' && v);
+}
+
+/** 依 check 自動產生 maps_to（子句 ↔ BT 對應），不依賴模型輸出 */
+export function autoMapsTo(ck) {
+  switch (ck && ck.type) {
+    case 'target_placed': return [`Target=${ck.target}`, `drop_xyz@${ck.target}`];
+    case 'placed_in': return [`Target=${ck.target}`, `drop_xyz@${ck.target}`];
+    case 'not_touched': case 'not_moved': return ['offset_xyz@*', 'rot_euler@*'];
+    case 'order_before': return [`Target=${ck.before}`, `Target=${ck.after}`, 'Sequence'];
+    case 'cycle_time_max': return ['Sequence'];
+    case 'no_collision': return ['rot_euler@*'];
+    default: return [];
+  }
+}
 
 /** BT 中的 FindGraspPoint 葉節點（依執行順序，1 起算） */
 export function btLeaves(bt) {
@@ -60,7 +82,9 @@ export function traceClause(clause, bt) {
  * done = 排程是否已結束（no_collision、cycle_time_max 結束後才判定達成；碰撞一發生就判定未達成）
  * 回傳 { id, clause, status: 'pass'|'fail'|'pending', evidence }
  */
-export function evalClause(clause, tasks, done, totalTime) {
+export function evalClause(clause, tasks, done, totalTime, ctx = {}) {
+  const nm = (id) => (ctx.labels && ctx.labels[id] ? `${ctx.labels[id]}（${id}）` : id);
+  const touchedBy = (obj) => { for (let i = 0; i < tasks.length; i++) { const cs = Array.isArray(tasks[i].collisions) ? tasks[i].collisions : []; const c = cs.find((x) => x && (x.a === obj || x.b === obj)); if (c) return { i, c }; } return null; };
   const ck = clause.check || {};
   const col = (t) => (Array.isArray(t.collisions) ? t.collisions.length : t.collisions || 0);
   const placed = (t) => t && (t.placed === true || t.status === 'ok');
@@ -93,13 +117,38 @@ export function evalClause(clause, tasks, done, totalTime) {
       if (['miss', 'offset', 'skip'].includes(a.status) || ['miss', 'offset', 'skip'].includes(b.status)) return r('fail', `${placed(a) ? ck.after : ck.before} 未完成`);
       return r(done ? 'fail' : 'pending', placed(a) ? `${ck.before} 已移開，等待 ${ck.after}` : `等待 ${ck.before} 先完成`);
     }
+    case 'placed_in': {
+      const t = find(ck.target);
+      if (!t) return r('fail', `BT 中沒有搬移 ${nm(ck.target)}`);
+      const area = ctx.containers && ctx.containers[ck.container];
+      if (!area) return r('fail', `場景中沒有容器 ${nm(ck.container)}`);
+      if (['miss', 'skip'].includes(t.status)) return r('fail', `${nm(ck.target)} ${t.status === 'miss' ? '夾取失敗' : '任務略過'}`);
+      if (t.status === 'pending' || t.status === 'running') return r(done ? 'fail' : 'pending', `${nm(ck.target)} 尚未放置`);
+      const p = ctx.final && ctx.final[ck.target];
+      const inside = p && p[0] > area.lo[0] && p[0] < area.hi[0] && p[2] > area.lo[2] && p[2] < area.hi[2] && p[1] < area.top + 0.05;
+      if (inside) return r('pass', `${nm(ck.target)} 最終位置在 ${nm(ck.container)} 範圍內`);
+      return r(done || t.status ? 'fail' : 'pending', p ? `${nm(ck.target)} 最終位置 (${(p[0] * 100).toFixed(0)}, ${(p[2] * 100).toFixed(0)}) cm 不在 ${nm(ck.container)} 範圍內` : `${nm(ck.target)} 尚未放置`);
+    }
+    case 'not_touched': {
+      const h = touchedBy(ck.object);
+      if (h) return r('fail', `任務 #${h.i + 1} 執行時 ${h.c.a === ck.object ? nm(h.c.b) : nm(h.c.a)} 碰到 ${nm(ck.object)}（${h.c.phase}）`);
+      return r(done ? 'pass' : 'pending', done ? `執行期間未碰觸 ${nm(ck.object)}` : `目前未碰觸 ${nm(ck.object)}`);
+    }
+    case 'not_moved': {
+      const tol = Number.isFinite(Number(ck.tolerance_m)) ? Number(ck.tolerance_m) : 0.02;
+      if (tasks.some((t) => t.target === ck.object)) return r('fail', `BT 搬移了不得移動的 ${nm(ck.object)}`);
+      const d = ctx.moved ? ctx.moved[ck.object] : undefined;
+      if (d === undefined) return r(done ? 'fail' : 'pending', `沒有 ${nm(ck.object)} 的位置紀錄`);
+      if (d > tol) return r('fail', `${nm(ck.object)} 被移動 ${(d * 100).toFixed(1)} cm（容許 ${(tol * 100).toFixed(0)} cm）`);
+      return r(done ? 'pass' : 'pending', `${nm(ck.object)} 位移 ${(d * 100).toFixed(1)} cm（容許 ${(tol * 100).toFixed(0)} cm）`);
+    }
     default:
       return r('fail', `不支援的 check.type：${ck.type}`);
   }
 }
 
-export function evalGoal(clauses, tasks, done, totalTime) {
+export function evalGoal(clauses, tasks, done, totalTime, ctx) {
   if (!clauses) return null;
-  const items = clauses.map((c) => evalClause(c, tasks, done, totalTime));
+  const items = clauses.map((c) => evalClause(c, tasks, done, totalTime, ctx));
   return { met: items.filter((x) => x.status === 'pass').length, total: items.length, items };
 }

@@ -1,6 +1,8 @@
 // GDO BT 靜態預檢（不跑物理，只看 BT 與初始場景幾何）
 // 概念參考：AIRLab-POLIMI/BTGenBot 的 bt_validator（先做靜態檢查，再進模擬）。程式為 GDO 自行實作。
 // 主程式（index.html）與 3D 沙盒（preview.js）共用同一份規則。
+// v5.1：BT 帶 _scene（scene.js 格式）時改用該場景的物件與桌面；沒有 _scene 時使用下方內建場景，規則與 v5.0.1 相同。
+import { normalizeScene, objectAABB, containerArea, TABLE_TOP } from './scene.js';
 
 // 初始場景：物件參考點與包圍盒（與 preview.js 的 OBJECT_DEFS 一致，於沙盒實測取得）
 export const SCENE = {
@@ -26,6 +28,25 @@ const WALLS = {
   bin_floor: { lo: [-0.6, 0, -0.45], hi: [0.6, 0.02, 0.45] },
 };
 const BIN = { lo: [-0.6, 0, -0.45], hi: [0.6, 0.3, 0.45] };
+// 桌面模式（有 _scene 時）：只有桌面，沒有料箱牆
+const TABLE = { table: { lo: [-0.6, 0, -0.45], hi: [0.6, TABLE_TOP, 0.45] } };
+
+/** 取得預檢用的場景：{ boxes: {id: {lo, hi}}, walls, scene（正規化後的 scene 或 null）, containers: {id: area} } */
+export function checkScene(bt) {
+  const raw = bt && typeof bt === 'object' && bt._scene && typeof bt._scene === 'object' && Array.isArray(bt._scene.objects) ? bt._scene : null;
+  if (!raw) return { boxes: SCENE, walls: WALLS, scene: null, containers: {}, trays: [] };
+  const { scene } = normalizeScene(raw);
+  const boxes = {}, containers = {}, trays = [];
+  for (const o of scene.objects) {
+    if (o.kind !== 'tray') { boxes[o.id] = objectAABB(o); continue; }
+    // 托盤以底板＋四面壁表示（中間是空的，可以放東西進去）
+    const b = objectAABB(o), a = containerArea(o), t = 0.012;
+    containers[o.id] = a;
+    trays.push([o.id, { lo: b.lo, hi: [b.hi[0], a.floorTop, b.hi[2]] }], [o.id, { lo: b.lo, hi: [b.lo[0] + t, b.hi[1], b.hi[2]] }], [o.id, { lo: [b.hi[0] - t, b.lo[1], b.lo[2]], hi: b.hi }],
+      [o.id, { lo: b.lo, hi: [b.hi[0], b.hi[1], b.lo[2] + t] }], [o.id, { lo: [b.lo[0], b.lo[1], b.hi[2] - t], hi: b.hi }]);
+  }
+  return { boxes, walls: TABLE, scene, containers, trays };
+}
 // 夾爪幾何（相對 TCP，與 preview.js 相同）：掌半寬 0.08 × 0.02 × 0.04，中心在 TCP 上方 0.11 m；
 // 手指半寬 0.009 × 0.0575 × 0.03，接近時張開 = min(0.25, 目標沿夾爪 X 半寬 + 0.02)
 const PALM = { c: [0, 0.11, 0], h: [0.08, 0.02, 0.04] };
@@ -103,6 +124,9 @@ export function graspOffset(box, tcp, m) {
  * warn = 預檢仍通過，但列出提醒：重複 Target、缺少 drop_xyz（用預設值）、放置點在料箱內、互相太近或放置後重疊
  */
 export function staticCheck(bt) {
+  const env = checkScene(bt);
+  const WALLS = env.walls, sceneMode = !!env.scene;
+  const kindOf = (id) => (env.scene ? (env.scene.objects.find((o) => o.id === id) || {}).kind : null);
   const items = [];
   const add = (level, task, rule, text) => items.push({ level, task, rule, text });
   if (!bt || typeof bt !== 'object' || Array.isArray(bt)) {
@@ -115,7 +139,7 @@ export function staticCheck(bt) {
   else add('ok', null, '結構', `找到 ${nodes.length} 個 FindGraspPoint 節點`);
 
   // 依任務順序推演場景：每完成一個任務，該 Target 從原位置移除，改以 drop_xyz 位置加入；後續任務都用推演後的場景
-  const scene = Object.fromEntries(Object.entries(SCENE).map(([k, b]) => [k, { lo: b.lo.slice(), hi: b.hi.slice(), moved: 0 }]));
+  const scene = Object.fromEntries(Object.entries(env.boxes).map(([k, b]) => [k, { lo: b.lo.slice(), hi: b.hi.slice(), moved: 0 }]));
   const seen = new Map();
   const drops = [];
   nodes.forEach((n, i) => {
@@ -123,6 +147,7 @@ export function staticCheck(bt) {
     const id = String(n.Target ?? '');
     const box = scene[id];
     const tcp = num3(n.offset_xyz), rot = num3(n.rot_euler) || [0, 0, 0], drop = num3(n.drop_xyz);
+    if (sceneMode && kindOf(id) === 'tray') { add('err', k, 'Target', `任務 #${k}：「${id}」是托盤／容器（放置目的地），不能當 Target`); return; }
     if (!box) { add('err', k, 'Target', `任務 #${k}：場景中沒有 Target「${id || '(空白)'}」→ 沙盒會略過`); return; }
     if (seen.has(id)) add('warn', k, 'Target', `任務 #${k}：「${id}」與任務 #${seen.get(id)} 重複，第二次抓取時物件已被移到放置點`);
     else seen.set(id, k);
@@ -160,10 +185,10 @@ export function staticCheck(bt) {
       const bb = boxAABB(tcp, m, part);
       bb.hi[1] = Math.max(bb.hi[1], SAFE_Y);   // 下降路徑（垂直掃掠）
       for (const [wname, w] of Object.entries(WALLS)) if (overlap(bb, w)) wallHits.push(`${pname}↔${wname}`);
-      for (const [oid, ob] of Object.entries(scene)) if (oid !== id && overlap(bb, ob)) objHits.push(`${pname}↔${oid}${ob.moved ? `（任務 #${ob.moved} 放置後）` : ''}`);
+      for (const [oid, ob] of [...Object.entries(scene), ...env.trays]) if (oid !== id && overlap(bb, ob)) objHits.push(`${pname}↔${oid}${ob.moved ? `（任務 #${ob.moved} 放置後）` : ''}`);
     }
     if (wallHits.length) add('err', k, '碰撞', `任務 #${k} ${id}：抓取姿態下 ${[...new Set(wallHits)].join('、')} 會重疊 → 建議調整 rot_euler 或抓取點`);
-    else add('ok', k, '碰撞', `任務 #${k} ${id}：夾爪下降不碰料箱牆與箱底（bin_wall_*／bin_floor）`);
+    else add('ok', k, '碰撞', sceneMode ? `任務 #${k} ${id}：夾爪下降不碰桌面` : `任務 #${k} ${id}：夾爪下降不碰料箱牆與箱底（bin_wall_*／bin_floor）`);
     if (objHits.length) add('err', k, '干涉', `任務 #${k} ${id}：夾爪下降時 ${[...new Set(objHits)].join('、')} 會干涉 → 先移走該物件或調整抓取姿態`);
     else add('ok', k, '干涉', `任務 #${k} ${id}：夾爪下降路徑不碰其他物件（依目前推演場景）`);
 
@@ -171,7 +196,7 @@ export function staticCheck(bt) {
     if (drop) {
       const inBin = drop[0] > BIN.lo[0] && drop[0] < BIN.hi[0] && drop[2] > BIN.lo[2] && drop[2] < BIN.hi[2];
       if (Math.abs(drop[0]) > 2 || Math.abs(drop[2]) > 2) add('err', k, '放置點', `任務 #${k}：drop_xyz 超出工作範圍 |x|,|z| ≤ 2`);
-      else if (inBin) add('warn', k, '放置點', `任務 #${k}：放置點在料箱內，可能壓到其他物件`);
+      else if (inBin && !sceneMode) add('warn', k, '放置點', `任務 #${k}：放置點在料箱內，可能壓到其他物件`);
       for (const d of drops) {
         const dist = Math.hypot(drop[0] - d.p[0], drop[2] - d.p[2]);
         if (dist < 0.12) add('warn', k, '放置點', `任務 #${k}：放置點與任務 #${d.k} 只相距 ${cm(dist)}，可能堆疊`);
@@ -190,11 +215,32 @@ export function staticCheck(bt) {
         }
       }
       const cxz = [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2];
-      const floor = cxz[0] > BIN.lo[0] && cxz[0] < BIN.hi[0] && cxz[1] > BIN.lo[2] && cxz[1] < BIN.hi[2] ? 0.02 : 0;
+      let floor = cxz[0] > BIN.lo[0] && cxz[0] < BIN.hi[0] && cxz[1] > BIN.lo[2] && cxz[1] < BIN.hi[2] ? 0.02 : 0;
+      if (sceneMode) {
+        // 放進托盤／容器：物件須完全落在可放置區域內，放開時物件底部要高於托盤壁頂（不擦撞托盤壁）
+        const cid = Object.keys(env.containers).find((c) => { const a = env.containers[c]; return cxz[0] > a.lo[0] && cxz[0] < a.hi[0] && cxz[1] > a.lo[2] && cxz[1] < a.hi[2]; });
+        if (cid) {
+          const a = env.containers[cid];
+          floor = a.floorTop;
+          if (lo[0] < a.lo[0] - 0.005 || hi[0] > a.hi[0] + 0.005 || lo[2] < a.lo[2] - 0.005 || hi[2] > a.hi[2] + 0.005) add('err', k, '放置點', `任務 #${k}：${id} 放進 ${cid} 時超出可放置區域（物件太大或放置點太靠邊）`);
+          else add('ok', k, '放置點', `任務 #${k}：${id} 放在 ${cid} 的可放置區域內`);
+          if (lo[1] < a.top + 0.005) add('err', k, '放置點', `任務 #${k}：放開時 ${id} 底部 y=${+lo[1].toFixed(3)} 低於 ${cid} 壁頂 ${+a.top.toFixed(3)} m → 會擦撞托盤壁，請提高 drop_xyz 的 y`);
+        }
+        // 放置下降時夾爪（張開）不可碰到其他物件
+        const pHits = [];
+        const pOpen = open + FINGER_H[0];
+        for (const [pname, part] of [['夾爪掌', PALM], ['手指', { c: [-pOpen, FINGER_CY, 0], h: FINGER_H }], ['手指', { c: [pOpen, FINGER_CY, 0], h: FINGER_H }]]) {
+          const bb = boxAABB(dp, rotMat([0, 0, 0]), part);
+          bb.hi[1] = Math.max(bb.hi[1], SAFE_Y);
+          for (const [oid, ob] of [...Object.entries(scene), ...env.trays]) if (oid !== id && overlap(bb, ob)) pHits.push(`${pname}↔${oid}`);
+          for (const [wname, w] of Object.entries(WALLS)) if (overlap(bb, w)) pHits.push(`${pname}↔${wname}`);
+        }
+        if (pHits.length) add('err', k, '干涉', `任務 #${k} ${id}：放置時 ${[...new Set(pHits)].join('、')} 會碰撞 → 提高 drop_xyz 的 y 或換放置點`);
+      }
       const dy = floor - lo[1];
       lo[1] += dy; hi[1] += dy;
       const nb = { lo, hi, moved: k };
-      for (const [oid, ob] of Object.entries(scene)) if (oid !== id && overlap(nb, ob)) add('warn', k, '放置點', `任務 #${k}：${id} 放置後可能與 ${oid} 重疊`);
+      for (const [oid, ob] of [...Object.entries(scene), ...env.trays]) if (oid !== id && overlap(nb, ob)) add('warn', k, '放置點', `任務 #${k}：${id} 放置後可能與 ${oid} 重疊`);
       scene[id] = nb;
     }
   });

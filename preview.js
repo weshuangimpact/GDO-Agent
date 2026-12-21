@@ -1,4 +1,4 @@
-// GDO 3D 動態沙盒（試用版 v5.0.1）— 幾何預覽與物理驗證
+// GDO 3D 動態沙盒（試用版 v5.1.0）— 幾何預覽與物理驗證
 // three 0.170 + cannon-es 0.20（皆由 vendor/ 在本機載入，不連外部 CDN）
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -7,6 +7,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
 import { staticCheck, graspOffset } from './bt_check.js';
 import { evalGoal } from './goal_check.js';
+import { normalizeScene, containerArea, TRAY_WALL, TABLE_TOP } from './scene.js';
 
 // ======================================================================
 // 常數
@@ -164,6 +165,9 @@ let targetRing = null, dropMarks = [];
 let breakpoints = [];         // 測試用：[{task, phase}]
 let pauseOnCollision = false; // 測試用：下一次碰撞時自動暫停
 let check = null;             // BT 靜態預檢結果（bt_check.js）
+let sceneDef = null;          // v5.1：BT 的 _scene（正規化後）；null＝內建齒輪／軸場景
+let containerAreas = {};      // 托盤／容器 id → 可放置區域
+let initPos = {};             // 每個物件開始時的參考點位置（判定「不得移動」用）
 // 執行回放（概念參考 klein-bt「record and rewind / step to previous failure」、rerun 時間軸）
 let rec = { keys: [], samples: [], marks: [] };
 let recStep = 0;
@@ -239,8 +243,7 @@ function buildWorld() {
   groundBody.gdoName = 'ground';
   world.addBody(groundBody);
 
-  buildBin();
-  buildObjects();
+  if (sceneDef) { buildTable(); buildSceneObjects(); } else { buildBin(); buildObjects(); }
   buildGripper();
   world.addEventListener('beginContact', onBeginContact);
 }
@@ -297,25 +300,7 @@ function buildObjects() {
       body.addShape(new CANNON.Cylinder(0.04, 0.04, 0.25, 12));
       mesh = new THREE.Mesh(springGeo, metal(0x6f7884, { metalness: 0.65, roughness: 0.42 }));
     } else {
-      // central_t_assembly：灰盒 + 藍色圓柱（圓柱 shape 繞 Z 轉 90°，與 mesh rotation.z = π/2 一致）
-      // 舊版把剛體原點當質心 → T 組件一放下就傾倒。這裡把形狀依體積權重移到真實質心，
-      // 原本的原點保留為「參考點」(refOffset)，標籤、聚焦與放置誤差都以參考點計算，BT 座標完全相容。
-      const vBox = 0.16 * 0.2 * 0.3, vCyl = Math.PI * 0.06 * 0.06 * 0.15;
-      const comX = (vBox * 0.1 + vCyl * -0.05) / (vBox + vCyl);
-      body.addShape(new CANNON.Box(new CANNON.Vec3(0.08, 0.1, 0.15)), new CANNON.Vec3(0.1 - comX, 0, 0));
-      const cq = new CANNON.Quaternion();
-      cq.setFromAxisAngle(new CANNON.Vec3(0, 0, 1), Math.PI / 2);
-      body.addShape(new CANNON.Cylinder(0.06, 0.06, 0.15, 16), new CANNON.Vec3(-0.05 - comX, 0, 0), cq);
-      refOffset = new THREE.Vector3(-comX, 0, 0);
-      body.position.vadd(body.quaternion.vmult(new CANNON.Vec3(comX, 0, 0)), body.position);
-      mesh = new THREE.Group();
-      mesh.userData.inner = true;
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.3), metal(0x8d939c, { metalness: 0.6, roughness: 0.45 }));
-      box.position.set(0.1 - comX, 0, 0);
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.15, 40), metal(0x1f6fff, { metalness: 0.6, roughness: 0.35 }));
-      cyl.rotation.z = Math.PI / 2;
-      cyl.position.set(-0.05 - comX, 0, 0);
-      mesh.add(box, cyl);
+      ({ mesh, refOffset } = addTAssembly(body));
     }
     mesh.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     const mats = [];
@@ -326,6 +311,124 @@ function buildObjects() {
     root.add(label);
     objects[def.id] = { body, mesh, label, def, mats, refOffset, flashUntil: 0 };
   }
+}
+
+// central_t_assembly：灰盒 + 藍色圓柱（圓柱 shape 繞 Z 轉 90°，與 mesh rotation.z = π/2 一致）
+// 舊版把剛體原點當質心 → T 組件一放下就傾倒。這裡把形狀依體積權重移到真實質心，
+// 原本的原點保留為「參考點」(refOffset)，標籤、聚焦與放置誤差都以參考點計算，BT 座標完全相容。
+function addTAssembly(body) {
+  const vBox = 0.16 * 0.2 * 0.3, vCyl = Math.PI * 0.06 * 0.06 * 0.15;
+  const comX = (vBox * 0.1 + vCyl * -0.05) / (vBox + vCyl);
+  body.addShape(new CANNON.Box(new CANNON.Vec3(0.08, 0.1, 0.15)), new CANNON.Vec3(0.1 - comX, 0, 0));
+  const cq = new CANNON.Quaternion();
+  cq.setFromAxisAngle(new CANNON.Vec3(0, 0, 1), Math.PI / 2);
+  body.addShape(new CANNON.Cylinder(0.06, 0.06, 0.15, 16), new CANNON.Vec3(-0.05 - comX, 0, 0), cq);
+  const refOffset = new THREE.Vector3(-comX, 0, 0);
+  body.position.vadd(body.quaternion.vmult(new CANNON.Vec3(comX, 0, 0)), body.position);
+  const mesh = new THREE.Group();
+  mesh.userData.inner = true;
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.3), metal(0x8d939c, { metalness: 0.6, roughness: 0.45 }));
+  box.position.set(0.1 - comX, 0, 0);
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.15, 40), metal(0x1f6fff, { metalness: 0.6, roughness: 0.35 }));
+  cyl.rotation.z = Math.PI / 2;
+  cyl.position.set(-0.05 - comX, 0, 0);
+  mesh.add(box, cyl);
+  return { mesh, refOffset };
+}
+
+// ---------- v5.1：依 _scene 建立桌面與物件 ----------
+function buildTable() {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x3a4a60, metalness: 0.2, roughness: 0.7, transparent: true, opacity: 0.6 });
+  const geo = new THREE.BoxGeometry(1.2, TABLE_TOP, 0.9);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(0, TABLE_TOP / 2, 0);
+  mesh.receiveShadow = true;
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x8fb4e6, transparent: true, opacity: 0.6 })));
+  root.add(mesh);
+  binParts = { table: { mats: [mat], baseOpacity: mat.opacity, flashUntil: 0 } };
+  const body = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(0.6, TABLE_TOP / 2, 0.45)) });
+  body.position.set(0, TABLE_TOP / 2, 0);
+  body.gdoName = 'table';
+  world.addBody(body);
+}
+
+function buildSceneObjects() {
+  objects = {};
+  containerAreas = {};
+  const yAxis = new CANNON.Vec3(0, 1, 0), zAxis = new CANNON.Vec3(0, 0, 1);
+  for (const def of sceneDef.objects) {
+    const [w, h, d] = def.size;
+    const color = new THREE.Color(def.color);
+    const mat = new THREE.MeshStandardMaterial({ color, metalness: def.kind === 'gear' || def.kind === 'shaft' || def.kind === 'spring' ? 0.7 : 0.15, roughness: 0.45 });
+    const lying = def.kind === 'shaft' || def.kind === 'spring';
+    const vol = def.kind === 'box' || def.kind === 'tray' ? w * h * d : def.kind === 'cone' ? Math.PI * w * w / 12 * h : lying ? Math.PI * h * h / 4 * w : Math.PI * w * w / 4 * h;
+    const body = new CANNON.Body({ mass: def.kind === 'tray' ? 0 : Math.min(5, Math.max(0.2, vol * 700)) });
+    const qy = new CANNON.Quaternion();
+    qy.setFromAxisAngle(yAxis, def.yaw || 0);
+    if (lying) { const qz = new CANNON.Quaternion(); qz.setFromAxisAngle(zAxis, Math.PI / 2); body.quaternion.copy(qy.mult(qz)); } else body.quaternion.copy(qy);
+    body.position.set(def.pos[0], TABLE_TOP + h / 2, def.pos[1]);
+    body.gdoName = def.id;
+    let mesh, refOffset = new THREE.Vector3();
+    if (def.kind === 'tray') {
+      mesh = new THREE.Group();
+      const t = TRAY_WALL;
+      for (const [x, y, z, sx, sy, sz] of [[0, -h / 2 + t / 2, 0, w, t, d], [-w / 2 + t / 2, 0, 0, t, h, d], [w / 2 - t / 2, 0, 0, t, h, d], [0, 0, -d / 2 + t / 2, w, h, t], [0, 0, d / 2 - t / 2, w, h, t]]) {
+        body.addShape(new CANNON.Box(new CANNON.Vec3(sx / 2, sy / 2, sz / 2)), new CANNON.Vec3(x, y, z));
+        const pm = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+        pm.position.set(x, y, z);
+        mesh.add(pm);
+      }
+      containerAreas[def.id] = containerArea(def);
+    } else if (def.kind === 'box') {
+      body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)));
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    } else if (def.kind === 'cylinder') {
+      body.addShape(new CANNON.Cylinder(w / 2, w / 2, h, 20));
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 40), mat);
+    } else if (def.kind === 'cone') {
+      body.addShape(new CANNON.Cylinder(0.004, w / 2, h, 20));
+      mesh = new THREE.Mesh(new THREE.ConeGeometry(w / 2, h, 40), mat);
+    } else if (def.kind === 'gear') {
+      body.addShape(new CANNON.Cylinder(w / 2, w / 2, h, 20));
+      mesh = new THREE.Mesh(gearGeometry(), mat);
+      mesh.scale.set(w / 0.24, h / 0.03, w / 0.24);
+    } else if (def.kind === 'shaft') {
+      body.addShape(new CANNON.Cylinder(h / 2, h / 2, w, 16));
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(h / 2, h / 2, w, 24), mat);
+    } else if (def.kind === 'spring') {
+      body.addShape(new CANNON.Cylinder(h / 2, h / 2, w, 12));
+      mesh = new THREE.Mesh(springGeometry(), mat);
+      mesh.scale.set(h / 0.08, w / 0.25, h / 0.08);
+    } else {   // t_assembly：與內建 T 組件同形狀；參考點放在包圍盒中心左側 2.75 cm（與內建場景一致）
+      body.position.set(def.pos[0] - 0.0275, TABLE_TOP + 0.1, def.pos[1]);
+      ({ mesh, refOffset } = addTAssembly(body));
+    }
+    mesh.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    const mats = [];
+    mesh.traverse((m) => { if (m.isMesh && !mats.includes(m.material)) mats.push(m.material); });
+    world.addBody(body);
+    root.add(mesh);
+    const label = makeLabel(def.label || def.id);
+    root.add(label);
+    objects[def.id] = { body, mesh, label, def, mats, refOffset, flashUntil: 0 };
+  }
+}
+
+function containerAt(x, z) {
+  return Object.keys(containerAreas).find((c) => { const a = containerAreas[c]; return x > a.lo[0] && x < a.hi[0] && z > a.lo[2] && z < a.hi[2]; }) || null;
+}
+
+/** 目標判定用的場景狀態：每個物件目前位置、相對開始時的位移、容器範圍、名稱 */
+function goalCtx() {
+  const moved = {}, final = {}, labels = {};
+  for (const k in objects) {
+    const p = refPos(objects[k], new THREE.Vector3());
+    final[k] = [+p.x.toFixed(4), +p.y.toFixed(4), +p.z.toFixed(4)];
+    const i = initPos[k];
+    if (i) moved[k] = +Math.hypot(p.x - i[0], p.y - i[1], p.z - i[2]).toFixed(4);
+    if (objects[k].def.label) labels[k] = objects[k].def.label;
+  }
+  return { moved, final, labels, containers: containerAreas };
 }
 
 function buildGripper() {
@@ -493,6 +596,9 @@ function parseTasks(bt) {
     if (!objects[t.target]) {
       t.skip = true; t.status = 'skip'; t.grasp = 'SKIP';
       warnings.push(`任務 #${i + 1}：未知 Target「${t.target || '(空白)'}」→ 將略過`);
+    } else if (objects[t.target].def.kind === 'tray') {
+      t.skip = true; t.status = 'skip'; t.grasp = 'SKIP';
+      warnings.push(`任務 #${i + 1}：「${t.target}」是托盤／容器，不能當 Target → 將略過`);
     }
     if (Math.abs(t.drop[0]) > 2 || Math.abs(t.drop[2]) > 2) {
       warnings.push(`任務 #${i + 1}：drop_xyz (${t.drop.join(', ')}) 超出工作範圍 |x|,|z| ≤ 2`);
@@ -564,7 +670,7 @@ function onBeginContact(e) {
     counted = true;
   } else if (tgt && (a === tgt || b === tgt) && (curPhase === 3 || curPhase === 4)) {
     other = a === tgt ? b : a;
-    if (other.gdoName === 'ground' || other.gdoName === 'bin_floor') return;
+    if (other.gdoName === 'ground' || other.gdoName === 'bin_floor' || other.gdoName === 'table') return;
     self = tgt;
     counted = true;
   }
@@ -773,6 +879,12 @@ async function runTask(t) {
   const err = Math.hypot(rp.x - dx, rp.z - dz);
   t.error = err;
   t.placed = err < PLACE_TOL;   // 放置誤差容許 3 cm
+  const cid = sceneDef ? containerAt(dx, dz) : null;
+  if (cid) {   // 放進托盤／容器：最終位置在可放置區域內就算放置成功
+    const a = containerAreas[cid];
+    t.container = cid;
+    t.placed = rp.x > a.lo[0] && rp.x < a.hi[0] && rp.z > a.lo[2] && rp.z < a.hi[2] && rp.y < a.top + 0.05;
+  }
   t.status = t.placed ? 'ok' : 'offset';
   t.cycle = simTime - t0;
   t.progress = 1;
@@ -803,6 +915,8 @@ function releaseConstraint() {
 async function runAll() {
   const tok = runToken;
   runStart = simTime;
+  initPos = {};
+  for (const k in objects) { const p = refPos(objects[k], new THREE.Vector3()); initPos[k] = [p.x, p.y, p.z]; }
   report = null;
   setMode('run');
   logEvent(`開始執行排程：${tasks.length} 個任務`);
@@ -849,7 +963,8 @@ async function finishRun() {
   const success = tasks.filter((t) => t.status === 'ok').length;
   const verdict = tasks.length > 0 && success === tasks.length && collisions === 0 ? 'PASS' : 'FAIL';
   const clauses = goalSpec && Array.isArray(goalSpec.clauses) && goalSpec.clauses.length ? goalSpec.clauses : null;
-  const goalResult = evalGoal(clauses, tasks, true, totalTime);
+  const ctx = goalCtx();
+  const goalResult = evalGoal(clauses, tasks, true, totalTime, ctx);
   report = {
     gdo_sandbox: '5.0',
     generated_at: new Date().toISOString(),
@@ -863,7 +978,9 @@ async function finishRun() {
       placement_error_m: t.error == null ? null : +t.error.toFixed(4),
       cycle_time_s: t.cycle == null ? null : +t.cycle.toFixed(3),
       collisions: t.collisions.map((c) => ({ ...c })),
+      ...(t.container ? { container: t.container } : {}),
     })),
+    ...(sceneDef ? { scene: sceneDef, objects_final: ctx.final, objects_moved_m: ctx.moved } : {}),
     summary: { total: tasks.length, success, collisions, total_time_s: +totalTime.toFixed(2), verdict, ...(goalResult ? { goal: { met: goalResult.met, total: goalResult.total } } : {}) },
     goal: goalSpec ? goalSpec.goal || null : null,
     goal_clauses: clauses,
@@ -927,7 +1044,11 @@ function resetScene() {
   curTask = -1; curPhase = -1;
   events = []; report = null; stepMode = false;
   replay = null; rec = { keys: [], samples: [], marks: [] }; recStep = 0;
+  sceneDef = btData && btData._scene && typeof btData._scene === 'object' && Array.isArray(btData._scene.objects) ? normalizeScene(btData._scene).scene : null;
   buildWorld();
+  initPos = {};
+  for (const k in objects) { const p = refPos(objects[k], new THREE.Vector3()); initPos[k] = [p.x, p.y, p.z]; }
+  renderObjChips();
   buildTrail();
   const parsed = parseTasks(btData);
   tasks = parsed.list;
@@ -1095,7 +1216,7 @@ function updateGoalBar() {
   if (!goalBar.parentNode) $('toast').parentNode.appendChild(goalBar);
   if (!goalSpec || (!clauses && !goalSpec.goal)) { if (!goalBar.hidden) { goalBar.hidden = true; goalSig = ''; } return; }
   const done = mode === 'done';
-  const res = clauses ? evalGoal(clauses, tasks, done, report ? report.summary.total_time_s : simTime - runStart) : null;
+  const res = clauses ? evalGoal(clauses, tasks, done, report ? report.summary.total_time_s : simTime - runStart, goalCtx()) : null;
   const sig = JSON.stringify([goalSpec.goal, res && res.items.map((x) => x.status)]);
   if (sig === goalSig && !goalBar.hidden) return;
   goalSig = sig;
@@ -1106,7 +1227,8 @@ function updateGoalBar() {
 }
 
 function renderObjChips() {
-  $('objChips').innerHTML = TARGET_IDS.map((id) => `<span data-id="${id}">${id}</span>`).join('');
+  const ids = Object.keys(objects).length ? Object.keys(objects) : TARGET_IDS;
+  $('objChips').innerHTML = ids.map((id) => `<span data-id="${escapeHtml(id)}" title="${escapeHtml((objects[id] && objects[id].def.label) || id)}">${escapeHtml(id)}</span>`).join('');
 }
 
 function renderAll() {
@@ -1583,7 +1705,9 @@ window.__gdo = {
   get goal() { return goalSpec; },
   get trial() { return trialInfo; },
   labelOverlaps: () => { const rs = [...document.querySelectorAll('.lbl3d')].filter((e) => e.isConnected && e.style.display !== 'none').map((e) => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) { const a = rs[i], b = rs[j]; if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) n++; } return { labels: rs.length, overlaps: n }; },
-  goalStatus: () => { const c = goalSpec && goalSpec.clauses; return c && c.length ? evalGoal(c, tasks, mode === 'done', report ? report.summary.total_time_s : simTime - runStart) : null; },
+  goalStatus: () => { const c = goalSpec && goalSpec.clauses; return c && c.length ? evalGoal(c, tasks, mode === 'done', report ? report.summary.total_time_s : simTime - runStart, goalCtx()) : null; },
+  get scene() { return sceneDef; },
+  goalCtx,
   replay: {
     get state() { return replay ? { t: replay.t, playing: replay.playing, end: rpEnd(), marks: rec.marks.map((m) => ({ ...m })) } : null; },
     get marks() { return rec.marks.map((m) => ({ ...m })); },
